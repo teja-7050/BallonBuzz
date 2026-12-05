@@ -6,6 +6,7 @@ import { ArrowsClockwise, PaperPlaneTilt, Info } from '@phosphor-icons/react';
 import { PageHeader } from '@/components/layout/AppLayout';
 import { Button } from '@/components/ui/button';
 import { NativeSelect } from '@/components/ui/native-select';
+import { BrandBadge } from '@/components/BrandBadge';
 import { api, errorMessage } from '@/lib/api';
 import { useAuth } from '@/hooks/useAuth';
 import { cn } from '@/lib/utils';
@@ -35,13 +36,17 @@ export default function TemplatesPage() {
     onError: (e) => toast.error(errorMessage(e)),
   });
   const submit = useMutation({
-    mutationFn: async (name) => (await api.post(`/templates/recommended/${name}`)).data,
+    mutationFn: async ({ name, accountId }) => (await api.post(`/templates/recommended/${name}`, accountId ? { account_id: accountId } : {})).data,
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['templates'] }); toast.success('Sent to Meta for approval. It usually takes a few minutes to a day.'); },
     onError: (e) => toast.error(errorMessage(e)),
   });
   const list = data?.templates || [];
   const lastSync = list.map((t) => t.last_synced_at).filter(Boolean).sort().at(-1);
-  const missing = (data?.recommended || []).filter((r) => !list.some((t) => t.name === r.name));
+  // Each connected number has its own copy of the recommended templates (its brand name in the text).
+  const numbers = (data?.numbers || []).filter((n) => n.status !== 'disconnected');
+  const several = (data?.numbers || []).length > 1;
+  const missing = numbers.map((n) => ({ n, items: n.recommended.filter((r) => !list.some((t) => t.name === r.name && t.whatsapp_account_id === n.id)) }))
+    .filter((x) => x.items.length);
 
   return (
     <>
@@ -53,32 +58,32 @@ export default function TemplatesPage() {
       {lastSync && <p className="-mt-3 mb-4 text-xs text-muted-foreground">Last synced {formatDistanceToNow(new Date(lastSync), { addSuffix: true })}</p>}
       {isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
 
-      {missing.length > 0 && canWrite && (
-        <section className="mb-6">
-          <h2 className="mb-2 text-sm font-extrabold">Recommended for BalloonsBuzz</h2>
+      {canWrite && missing.map(({ n, items }) => (
+        <section key={n.id} className="mb-6">
+          <h2 className="mb-2 flex items-center gap-2 text-sm font-extrabold">Recommended for {n.brand_name || `+${n.display_phone}`} {several && <BrandBadge account={n} />}</h2>
           <div className="grid gap-3 md:grid-cols-2">
-            {missing.map((r) => (
+            {items.map((r) => (
               <div key={r.name} className="rounded-xl border border-dashed bg-card p-4">
                 <p className="text-sm font-bold">{PURPOSE_LABEL[r.purpose]} <span className="font-mono text-xs font-normal text-muted-foreground">{r.name}</span></p>
                 <p className="mt-2 rounded-lg bg-[#d9fdd3] px-3 py-2 text-[13px] whitespace-pre-line text-[#111b21] dark:bg-[#005c4b] dark:text-[#e9edef]">{r.body}</p>
-                <Button size="sm" className="mt-3" onClick={() => submit.mutate(r.name)} disabled={submit.isPending}><PaperPlaneTilt size={14} /> Submit to Meta</Button>
+                <Button size="sm" className="mt-3" onClick={() => submit.mutate({ name: r.name, accountId: n.id })} disabled={submit.isPending}><PaperPlaneTilt size={14} /> Submit to Meta</Button>
               </div>
             ))}
           </div>
         </section>
-      )}
+      ))}
 
       {!isLoading && !list.length && (
         <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">No templates yet. Press “Sync from Meta”, or submit the recommended ones above.</p>
       )}
       <div className="grid gap-3 lg:grid-cols-2">
-        {list.map((t) => <TemplateCard key={t.id} t={t} variables={data.variables} purposes={data.purposes} canWrite={canWrite} />)}
+        {list.map((t) => <TemplateCard key={t.id} t={t} variables={data.variables} purposes={data.purposes} canWrite={canWrite} several={several} />)}
       </div>
     </>
   );
 }
 
-function TemplateCard({ t, variables, purposes, canWrite }) {
+function TemplateCard({ t, variables, purposes, canWrite, several }) {
   const qc = useQueryClient();
   const [purpose, setPurpose] = useState(t.purpose || '');
   const [map, setMap] = useState(t.variable_map || {});
@@ -96,6 +101,7 @@ function TemplateCard({ t, variables, purposes, canWrite }) {
     <article className="rounded-xl border bg-card p-4">
       <div className="flex flex-wrap items-center gap-2">
         <p className="font-mono text-sm font-bold">{t.name}</p>
+        {several && <BrandBadge account={t} />}
         <span className="text-xs text-muted-foreground">{t.language} · {t.category.toLowerCase()}</span>
         <span className={cn('ml-auto rounded-full px-2 py-0.5 text-[11px] font-bold', tone)}>{label}</span>
       </div>

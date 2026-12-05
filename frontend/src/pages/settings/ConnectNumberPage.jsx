@@ -2,12 +2,15 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { CheckCircle, CircleNotch, DeviceMobile, FacebookLogo, Phone, Plugs, SimCard, WarningCircle } from '@phosphor-icons/react';
+import { CheckCircle, CircleNotch, DeviceMobile, FacebookLogo, PencilSimple, Phone, Plugs, Plus, SimCard, Star, WarningCircle } from '@phosphor-icons/react';
 import { PageHeader } from '@/components/layout/AppLayout';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
+import { Textarea } from '@/components/ui/textarea';
+import { BrandBadge } from '@/components/BrandBadge';
 import { api, errorMessage } from '@/lib/api';
 import { loadFacebookSdk, openSignup } from '@/lib/facebook';
 import { useAuth } from '@/hooks/useAuth';
@@ -38,30 +41,51 @@ export default function ConnectNumberPage() {
   const canWrite = can('settings:write');
   const wa = useQuery({
     queryKey: ['wa-settings'], queryFn: async () => (await api.get('/settings/whatsapp')).data,
-    refetchInterval: (q) => (['requested', 'syncing'].includes(q.state.data?.account?.history_sync_status) ? 10_000 : false),
+    refetchInterval: (q) => ((q.state.data?.accounts || []).some((a) => ['requested', 'syncing'].includes(a.history_sync_status)) ? 10_000 : false),
   });
   const config = useQuery({ queryKey: ['wa-signup-config'], queryFn: async () => (await api.get('/settings/whatsapp/signup-config')).data, staleTime: Infinity });
-  const account = wa.data?.account;
-  const connected = account && account.status !== 'disconnected';
-  const [another, setAnother] = useState(false);
+  const all = wa.data?.accounts || [];
+  const live = all.filter((a) => a.status !== 'disconnected');
+  const off = all.filter((a) => a.status === 'disconnected');
+  // null: just the list · 'new': add a number · an account: connect that number again
+  const [adding, setAdding] = useState(null);
+  const showConnect = adding || !live.length;
 
   return (
     <>
-      <PageHeader title="Connect WhatsApp number" description="Link the BalloonsBuzz number through Facebook. It takes about five minutes." />
+      <PageHeader title="WhatsApp numbers" description="One number per brand (e.g. Balloons Buzz and Balloons Unlimited). Each has its own chats, templates and bot settings."
+        actions={canWrite && live.length > 0 && !adding && <Button onClick={() => setAdding('new')}><Plus size={16} /> Add another number</Button>} />
       {wa.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p>
         : wa.error ? <p className="text-sm text-destructive">{errorMessage(wa.error)}</p> : (
           <div className="space-y-4">
-            {connected && <ConnectedCard account={account} canWrite={canWrite} onReplace={() => setAnother(true)} />}
-            {(!connected || another) && (canWrite
-              ? <ConnectCard config={config.data} error={config.error} replacing={connected ? account : null} onDone={() => setAnother(false)} />
+            {live.map((a) => <NumberCard key={a.id} account={a} canWrite={canWrite} several={live.length > 1} />)}
+            {showConnect && (canWrite
+              ? <ConnectCard config={config.data} error={config.error} again={adding && adding !== 'new' ? adding : null} adding={live.length > 0}
+                  onDone={() => setAdding(null)} onCancel={live.length ? () => setAdding(null) : null} />
               : <p className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">No number is connected. Ask the owner to connect one.</p>)}
+            {off.length > 0 && (
+              <section className="rounded-xl border bg-card p-4">
+                <h2 className="mb-2 text-sm font-extrabold">Disconnected numbers</h2>
+                <p className="mb-3 text-xs text-muted-foreground">Their chats and bookings are kept. Connect one again to use it.</p>
+                <ul className="divide-y">
+                  {off.map((a) => (
+                    <li key={a.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
+                      <BrandBadge account={a} />
+                      <span className="font-bold">{a.brand_name || a.display_name}</span>
+                      <span className="text-muted-foreground">+{a.display_phone}</span>
+                      {canWrite && <Button size="sm" variant="outline" className="ml-auto" onClick={() => setAdding(a)}>Connect again</Button>}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
           </div>
         )}
     </>
   );
 }
 
-function ConnectCard({ config, error, replacing, onDone }) {
+function ConnectCard({ config, error, again, adding, onDone, onCancel }) {
   const qc = useQueryClient();
   const [method, setMethod] = useState('coexistence');
   const [FB, setFB] = useState(null);
@@ -96,8 +120,15 @@ function ConnectCard({ config, error, replacing, onDone }) {
     <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
       <Card>
         <CardHeader>
-          <CardTitle>{replacing ? 'Connect again or use a different number' : 'How will you use this number?'}</CardTitle>
-          <CardDescription>{replacing ? `This replaces +${replacing.display_phone}. Existing chats stay in the inbox.` : 'Both options work with the inbox, the AI agent, templates and broadcasts.'}</CardDescription>
+          <CardTitle className="flex items-center gap-2">
+            {again ? `Connect +${again.display_phone} again` : adding ? 'Add another number' : 'How will you use this number?'}
+            {onCancel && <Button variant="ghost" size="sm" className="ml-auto" onClick={onCancel}>Cancel</Button>}
+          </CardTitle>
+          <CardDescription>
+            {again ? 'Choose the same number in the Facebook window: its chats stay with it.'
+              : adding ? 'The numbers already connected keep working. Pick the new number in the Facebook window; you can name its brand afterwards.'
+                : 'Both options work with the inbox, the AI agent, templates and broadcasts.'}
+          </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Connection method">
@@ -157,32 +188,43 @@ function ConnectCard({ config, error, replacing, onDone }) {
   );
 }
 
-function ConnectedCard({ account, canWrite, onReplace }) {
+function NumberCard({ account, canWrite, several }) {
   const qc = useQueryClient();
   const [confirm, setConfirm] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [pin, setPin] = useState('');
   const steps = account.setup_steps || [];
   const failed = steps.filter((s) => !s.ok);
   const refresh = () => qc.invalidateQueries({ queryKey: ['wa-settings'] });
 
   const finish = useMutation({
-    mutationFn: async () => (await api.post('/settings/whatsapp/finish-setup', pin ? { pin } : {}, { timeout: 90_000 })).data.account,
+    mutationFn: async () => (await api.post('/settings/whatsapp/finish-setup', { account_id: account.id, ...(pin ? { pin } : {}) }, { timeout: 90_000 })).data.account,
     onSuccess: (a) => { refresh(); setPin(''); a.setup_steps.every((s) => s.ok) ? toast.success('Setup finished') : toast.warning('One step still needs attention'); },
     onError: (e) => toast.error(errorMessage(e)),
   });
   const disconnect = useMutation({
-    mutationFn: async () => (await api.delete('/settings/whatsapp/connection')).data,
+    mutationFn: async () => (await api.delete('/settings/whatsapp/connection', { params: { account_id: account.id } })).data,
     onSuccess: () => { refresh(); setConfirm(false); toast.success('Number disconnected'); },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const makeDefault = useMutation({
+    mutationFn: async () => (await api.patch(`/settings/whatsapp/accounts/${account.id}`, { is_default: true })).data,
+    onSuccess: () => { refresh(); toast.success(`${account.brand_name || 'This number'} is now the default`); },
     onError: (e) => toast.error(errorMessage(e)),
   });
 
   return (
-    <Card>
+    <Card style={account.color ? { borderLeft: `4px solid ${account.color}` } : undefined}>
       <CardContent className="space-y-4">
         <div className="flex flex-wrap items-center gap-3">
           <span className="flex size-11 items-center justify-center rounded-xl bg-success/15 text-success"><Phone size={22} weight="fill" /></span>
           <div className="min-w-0 flex-1">
-            <p className="font-bold">+{account.display_phone} {account.display_name && <span className="font-normal text-muted-foreground">· {account.display_name}</span>}</p>
+            <p className="flex flex-wrap items-center gap-2 font-bold">
+              {account.brand_name || account.display_name || 'WhatsApp number'} <BrandBadge account={account} />
+              {several && account.is_primary && <span className="rounded-full bg-muted px-2 py-px text-[11px] font-bold text-muted-foreground">Default</span>}
+              {account.bot_enabled === false && <span className="rounded-full bg-accent px-2 py-px text-[11px] font-bold text-accent-foreground">Bot off</span>}
+            </p>
+            <p className="text-sm">+{account.display_phone}{account.display_name && account.display_name !== account.brand_name && <span className="text-muted-foreground"> · {account.display_name}</span>}</p>
             <p className="text-xs text-muted-foreground">Phone ID {account.phone_number_id} · WhatsApp account {account.waba_id}</p>
           </div>
           <span className={cn('rounded-full px-2.5 py-0.5 text-xs font-extrabold capitalize', account.status === 'connected' ? 'bg-success/15 text-success' : account.status === 'error' ? 'bg-destructive/10 text-destructive' : 'bg-accent text-accent-foreground')}>
@@ -222,12 +264,14 @@ function ConnectedCard({ account, canWrite, onReplace }) {
                 <Button disabled={finish.isPending || (pin !== '' && !/^\d{6}$/.test(pin))} onClick={() => finish.mutate()}>{finish.isPending ? 'Working…' : 'Finish setup'}</Button>
               </>
             )}
-            <Button variant="outline" onClick={onReplace}>Connect again / change number</Button>
+            <Button variant="outline" onClick={() => setEditing(true)}><PencilSimple size={16} /> Brand &amp; bot</Button>
+            {several && !account.is_primary && <Button variant="outline" disabled={makeDefault.isPending} onClick={() => makeDefault.mutate()}><Star size={16} /> Make default</Button>}
             <Button variant="outline" className="text-destructive" onClick={() => setConfirm(true)}><Plugs size={16} /> Disconnect</Button>
           </div>
         )}
       </CardContent>
 
+      {editing && <BrandDialog account={account} onClose={() => setEditing(false)} />}
       <Dialog open={confirm} onOpenChange={setConfirm}>
         <DialogContent>
           <DialogHeader>
@@ -242,6 +286,71 @@ function ConnectedCard({ account, canWrite, onReplace }) {
         </DialogContent>
       </Dialog>
     </Card>
+  );
+}
+
+const SWATCHES = ['#e0457b', '#1d4ed8', '#059669', '#d97706', '#7c3aed', '#0891b2'];
+
+/** Brand name, short code and colour of a number, and how the bot behaves on it. */
+function BrandDialog({ account, onClose }) {
+  const qc = useQueryClient();
+  const [f, setF] = useState({
+    brand_name: account.brand_name || account.display_name || '', short_code: account.short_code || '', color: account.color || SWATCHES[0],
+    bot_enabled: account.bot_enabled !== false, agent_instructions: account.agent_instructions || '',
+  });
+  const set = (k) => (e) => setF((x) => ({ ...x, [k]: e?.target ? e.target.value : e }));
+  const save = useMutation({
+    mutationFn: async () => (await api.patch(`/settings/whatsapp/accounts/${account.id}`, {
+      brand_name: f.brand_name.trim() || null, short_code: f.short_code.trim().toUpperCase() || null, color: f.color,
+      bot_enabled: f.bot_enabled, agent_instructions: f.agent_instructions.trim() || null,
+    })).data,
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['wa-settings'] }); toast.success('Saved'); onClose(); },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const badCode = f.short_code && !/^[A-Za-z0-9]{1,6}$/.test(f.short_code);
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>+{account.display_phone}</DialogTitle>
+          <DialogDescription>How this number appears in the inbox and dashboards, and what the AI calls itself on it.</DialogDescription>
+        </DialogHeader>
+        <form id="brand-form" className="space-y-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+          <div className="grid gap-4 sm:grid-cols-[1fr_110px]">
+            <Field id="brand_name" label="Brand name" hint="The AI introduces itself with this name.">
+              <Input id="brand_name" required maxLength={60} placeholder="Balloons Unlimited" value={f.brand_name} onChange={set('brand_name')} />
+            </Field>
+            <Field id="short_code" label="Short code" error={badCode ? '1–6 letters or digits' : undefined}>
+              <Input id="short_code" maxLength={6} placeholder="BU" value={f.short_code} onChange={set('short_code')} className="uppercase" />
+            </Field>
+          </div>
+          <div>
+            <p className="mb-1.5 text-sm font-bold">Colour</p>
+            <div className="flex flex-wrap items-center gap-2">
+              {SWATCHES.map((c) => (
+                <button key={c} type="button" aria-label={`Colour ${c}`} aria-pressed={f.color === c} onClick={() => setF((x) => ({ ...x, color: c }))}
+                  className={cn('size-7 rounded-full ring-offset-2 ring-offset-background', f.color === c && 'ring-2 ring-foreground')} style={{ backgroundColor: c }} />
+              ))}
+              <input type="color" aria-label="Other colour" value={f.color} onChange={set('color')} className="h-7 w-10 cursor-pointer rounded border bg-transparent" />
+              <BrandBadge account={{ ...account, ...f, short_code: f.short_code.toUpperCase() }} className="ml-2" />
+            </div>
+          </div>
+          <label className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2">
+            <span><span className="block text-sm font-bold">AI replies on this number</span><span className="text-xs text-muted-foreground">Off: only the team answers this number’s chats</span></span>
+            <Switch checked={f.bot_enabled} onCheckedChange={set('bot_enabled')} aria-label="AI replies on this number" />
+          </label>
+          <Field id="agent_instructions" label="Extra instructions for the AI on this number (optional)"
+            hint="Added to the main prompt, and they win over it: e.g. this brand’s address, timings or offers.">
+            <Textarea id="agent_instructions" rows={4} maxLength={4000} value={f.agent_instructions} onChange={set('agent_instructions')}
+              placeholder="Our studio for this brand is in Kukatpally, near the metro station." />
+          </Field>
+        </form>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button type="submit" form="brand-form" disabled={save.isPending || badCode || !f.brand_name.trim()}>{save.isPending ? 'Saving…' : 'Save'}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

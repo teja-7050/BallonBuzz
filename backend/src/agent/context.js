@@ -10,7 +10,7 @@ const PROMPT_FILE = path.join(__dirname, '..', '..', '..', 'prompts', 'balloonsb
 let fileCache = { mtime: 0, text: null };
 
 /** The admin-edited prompt; the recommended prompt file until someone has saved one. */
-function systemPrompt(cfg) {
+function basePrompt(cfg) {
   if (cfg.system_prompt && !cfg.system_prompt.startsWith('PLACEHOLDER')) return cfg.system_prompt;
   try {
     const { mtimeMs } = fs.statSync(PROMPT_FILE);
@@ -19,6 +19,24 @@ function systemPrompt(cfg) {
   } catch {
     return cfg.system_prompt;
   }
+}
+
+const HOME_BRAND = 'BalloonsBuzz';
+
+/**
+ * The prompt for one number. The prompt is written for BalloonsBuzz; another brand's number
+ * (e.g. Balloons Unlimited) gets its own name in it, plus that number's extra instructions.
+ * @param {object} cfg ai_agent_config row
+ * @param {{brand?: string|null, instructions?: string|null}} [number]
+ */
+function systemPrompt(cfg, number = {}) {
+  let text = basePrompt(cfg) || '';
+  const brand = number.brand?.trim();
+  if (brand && brand !== HOME_BRAND) text = text.split(HOME_BRAND).join(brand);
+  if (number.instructions?.trim()) {
+    text += `\n\n## Instructions for the ${brand || HOME_BRAND} number (these win over anything above)\n${number.instructions.trim()}`;
+  }
+  return text;
 }
 
 const inr = (v) => `₹${Math.round(Number(v)).toLocaleString('en-IN')}`;
@@ -182,4 +200,4 @@ async function contextBlock({ tenantId, conversationId, now = new Date() }) {
   return { text: lines.join('\n'), open };
 }
 
-module.exports = { systemPrompt, history, toChat, allowedAmounts, contextBlock, isOpen, describeMessage, PROMPT_FILE };
+module.exports = { systemPrompt, basePrompt, history, toChat, allowedAmounts, contextBlock, isOpen, describeMessage, PROMPT_FILE };

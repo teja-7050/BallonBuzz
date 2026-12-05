@@ -24,6 +24,14 @@ async function loadConfig(tenantId) {
   return { cfg, tools };
 }
 
+/** The brand of the number this chat is on (none for a test chat that has not picked one). */
+async function numberOf(conversationId) {
+  const { rows: [n] } = await query(
+    `SELECT COALESCE(wa.brand_name, wa.display_name) AS brand, wa.agent_instructions AS instructions
+       FROM conversations cv LEFT JOIN whatsapp_accounts wa ON wa.id = cv.whatsapp_account_id WHERE cv.id = $1`, [conversationId]);
+  return n || {};
+}
+
 async function recordToolCall(ctx, name, args, result, ok, error, ms) {
   await query(
     `INSERT INTO ai_tool_calls (tenant_id, ai_run_id, tool_name, arguments, result, success, error_message, duration_ms)
@@ -129,12 +137,13 @@ async function runTurn({ tenantId, conversationId, triggerMessageId = null, sand
   let iterations = 0; let outcome = 'replied'; let blockedReason = null; let errorMessage = null; let sentCount = 0; let modelUsed = cfg.model;
 
   try {
-    const [hist, block] = await Promise.all([
+    const [hist, block, number] = await Promise.all([
       ctxBuilder.history(conversationId, cfg.max_history_messages),
       ctxBuilder.contextBlock({ tenantId, conversationId }),
+      numberOf(conversationId),
     ]);
     const messages = [
-      { role: 'system', content: ctxBuilder.systemPrompt(cfg) },
+      { role: 'system', content: ctxBuilder.systemPrompt(cfg, number) },
       { role: 'system', content: `${block.text}\n\nReply rules enforced by the system: at most ${cfg.max_message_chars} characters per message, prices only from tools.` },
       ...ctxBuilder.toChat(hist),
     ];

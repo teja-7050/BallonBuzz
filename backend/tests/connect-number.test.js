@@ -45,7 +45,8 @@ beforeEach(() => {
 
 const calls = (method, re) => mock.requests.filter((r) => r.method === method && re.test(r.path));
 const connect = (body = {}) => owner.post('/api/settings/whatsapp/embedded-signup', { code: 'one-time-code-123', mode: 'new', ...body });
-const row = async () => (await pool.query(`SELECT * FROM whatsapp_accounts WHERE is_primary`)).rows[0];
+// The number these tests connect (other numbers of the tenant may exist next to it).
+const row = async () => (await pool.query(`SELECT * FROM whatsapp_accounts WHERE phone_number_id = $1`, [PNID])).rows[0];
 const one = async (sql, params) => (await pool.query(sql, params)).rows[0];
 const drain = () => worker.drain({ timeoutMs: 20_000 });
 const change = (field, value) => ({

@@ -10,6 +10,7 @@ const templates = require('../templates/templates.service');
 const render = require('../templates/render');
 const broadcasts = require('../broadcasts/broadcasts.service');
 const automations = require('../automations/automations.service');
+const accounts = require('../whatsapp/account.service');
 
 const router = express.Router();
 const uuid = z.string().uuid();
@@ -22,19 +23,27 @@ router.get('/templates', can('templates:read'), ah(async (req, res) => {
     variables: render.VARIABLES.map(([key, label, example]) => ({ key, label, example })),
     purposes: templates.PURPOSES,
     recommended: templates.RECOMMENDED.map((r) => ({ name: r.name, category: r.category, purpose: r.purpose, body: r.body })),
+    // Each number submits its own copy (its brand name in the text, its short code in the name).
+    numbers: (await accounts.list(req.user.tenantId)).map((a) => ({
+      id: a.id, brand_name: accounts.brandOf(a), short_code: a.short_code, color: a.color, display_phone: a.display_phone,
+      status: a.status, is_primary: a.is_primary,
+      recommended: templates.recommendedFor(a).map((r) => ({ name: r.name, category: r.category, purpose: r.purpose, body: r.body })),
+    })),
   });
 }));
 
 router.post('/templates/sync', can('templates:write'), limits.heavyJob, ah(async (req, res) => {
-  const r = await templates.sync(req.user.tenantId);
+  const accountId = req.body?.account_id ? parse(uuid, req.body.account_id) : null;
+  const r = await templates.sync(req.user.tenantId, accountId);
   await audit.fromReq(req, { action: 'templates.sync', entityType: 'templates', entityId: null, after: r });
   res.json({ ...r, templates: await templates.list(req.user.tenantId) });
 }));
 
 router.post('/templates/recommended/:name', can('templates:write'), limits.metaCall, ah(async (req, res) => {
   const name = parse(z.string().regex(/^[a-z0-9_]{1,100}$/), req.params.name);
-  const t = await templates.submitRecommended(req.user.tenantId, name);
-  await audit.fromReq(req, { action: 'templates.submit', entityType: 'template', entityId: t.id, after: { name } });
+  const accountId = req.body?.account_id ? parse(uuid, req.body.account_id) : null;
+  const t = await templates.submitRecommended(req.user.tenantId, name, accountId);
+  await audit.fromReq(req, { action: 'templates.submit', entityType: 'template', entityId: t.id, after: { name: t.name, account_id: t.whatsapp_account_id } });
   res.status(201).json({ template: t });
 }));
 

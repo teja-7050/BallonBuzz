@@ -92,13 +92,16 @@ async function autoResumeJob({ conversation_id: id }) {
  */
 async function canBotReply(conversationId) {
   const { rows } = await query(
-    `SELECT cv.handling_mode, a.is_enabled
+    `SELECT cv.handling_mode, a.is_enabled, wa.bot_enabled
        FROM conversations cv LEFT JOIN ai_agent_config a ON a.tenant_id = cv.tenant_id
+       LEFT JOIN whatsapp_accounts wa ON wa.id = cv.whatsapp_account_id
       WHERE cv.id = $1`, [conversationId]);
   const r = rows[0];
   if (!r) return { allowed: false, reason: 'not_found' };
   if (r.handling_mode !== 'bot') return { allowed: false, reason: `handling_mode_${r.handling_mode}` };
   if (r.is_enabled === false) return { allowed: false, reason: 'bot_disabled' };
+  // The bot can be off for one number (brand) only: the team answers that number's chats.
+  if (r.bot_enabled === false) return { allowed: false, reason: 'bot_disabled' };
   return { allowed: true };
 }
 

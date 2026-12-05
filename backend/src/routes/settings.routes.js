@@ -13,8 +13,16 @@ const router = express.Router();
 const read = requirePermission('settings:read');
 const write = requirePermission('settings:write');
 
+// account = the default number (kept for older screens); accounts = every number, default first.
 router.get('/whatsapp', read, ah(async (req, res) => {
-  res.json({ account: await accounts.getPrimary(req.user.tenantId), webhook: accounts.webhookInfo() });
+  const all = await accounts.list(req.user.tenantId);
+  res.json({ account: all.find((a) => a.is_primary) || null, accounts: all, webhook: accounts.webhookInfo() });
+}));
+
+const accountId = (v) => (v == null || v === '' ? null : parse(z.string().uuid(), v));
+
+router.patch('/whatsapp/accounts/:id', write, ah(async (req, res) => {
+  res.json({ account: await accounts.updateBrand(req, accountId(req.params.id), req.body) });
 }));
 
 router.put('/whatsapp', write, ah(async (req, res) => {
@@ -25,9 +33,10 @@ router.put('/whatsapp', write, ah(async (req, res) => {
 router.get('/whatsapp/signup-config', read, (req, res) => res.json(signup.signupConfig()));
 router.post('/whatsapp/embedded-signup', write, limits.metaCall, ah(async (req, res) => res.json({ account: await signup.connect(req, req.body) })));
 router.post('/whatsapp/finish-setup', write, limits.metaCall, ah(async (req, res) => res.json({ account: await signup.finishSetup(req, req.body) })));
-router.delete('/whatsapp/connection', write, limits.metaCall, ah(async (req, res) => res.json({ account: await signup.disconnect(req) })));
+// ?account_id= picks the number; without it, the default number.
+router.delete('/whatsapp/connection', write, limits.metaCall, ah(async (req, res) => res.json({ account: await signup.disconnect(req, accountId(req.query.account_id)) })));
 
-router.post('/whatsapp/health', write, limits.metaCall, ah(async (req, res) => res.json(await accounts.healthCheck(req))));
+router.post('/whatsapp/health', write, limits.metaCall, ah(async (req, res) => res.json(await accounts.healthCheck(req, accountId(req.body?.account_id ?? req.query.account_id)))));
 
 router.get('/whatsapp/events', read, ah(async (req, res) => {
   const { rows } = await query(
@@ -43,6 +52,7 @@ const testSchema = z.object({
   text: z.string().max(1000).optional(),
   template_name: z.string().regex(/^[a-z0-9_]{1,512}$/).optional(),
   template_language: z.string().min(2).max(10).optional(),
+  account_id: z.string().uuid().optional(),
 }).strict();
 
 // Sends a test message from Settings (text inside the 24h window, or a template like hello_world).
@@ -52,7 +62,7 @@ router.post('/whatsapp/test-message', write, limits.metaCall, ah(async (req, res
     ? { text: b.text || 'Hello from BalloonsBuzz 🎈 (test message)' }
     : { name: b.template_name || 'hello_world', language: b.template_language || 'en_US' };
   const msg = await outbound.sendToPhone({
-    tenantId: req.user.tenantId, phone: b.phone, type: b.type, content, senderType: 'agent', senderUserId: req.user.id,
+    tenantId: req.user.tenantId, phone: b.phone, type: b.type, content, senderType: 'agent', senderUserId: req.user.id, accountId: b.account_id,
   });
   await audit.fromReq(req, { action: 'whatsapp_account.test_message', entityType: 'message', entityId: msg.id, after: { to: b.phone, type: b.type } });
   res.status(202).json({ message: { id: msg.id, status: msg.status } });

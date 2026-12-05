@@ -5,7 +5,7 @@ const { conflict, notFound, badRequest } = require('../lib/errors');
 const { normalizePhone } = require('../lib/phone');
 const { enqueue, RetryableError, PermanentError } = require('../queue/jobs');
 const { buildPayload, storedShape } = require('./payloads');
-const { getForSending, getPrimary } = require('./account.service');
+const { getForSending, getPublic } = require('./account.service');
 const { previewOf } = require('./parse');
 const graph = require('./graph');
 const logger = require('../lib/logger');
@@ -64,11 +64,12 @@ async function enqueueMessage(p, db) {
  * Start (or reuse) a conversation with a phone number and queue a message.
  * Used by "send test message" and, later, broadcasts.
  */
-async function sendToPhone({ tenantId, phone: rawPhone, type, content, senderType = 'agent', senderUserId }) {
+async function sendToPhone({ tenantId, phone: rawPhone, type, content, senderType = 'agent', senderUserId, accountId = null }) {
   const phone = normalizePhone(rawPhone);
   if (!phone) throw badRequest('Invalid input', [{ field: 'phone', message: 'Enter a WhatsApp number with country code' }]);
-  const account = await getPrimary(tenantId);
+  const account = await getPublic(tenantId, accountId);
   if (!account) throw notFound('Connect a WhatsApp number in Settings first');
+  if (account.status === 'disconnected') throw conflict(`${account.brand_name || account.display_phone} is disconnected. Connect it again first.`);
   return withTx(async (c) => {
     const { rows: [contact] } = await c.query(
       `INSERT INTO contacts (tenant_id, phone, source) VALUES ($1,$2,'manual')

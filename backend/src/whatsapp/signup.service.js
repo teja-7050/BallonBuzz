@@ -107,12 +107,20 @@ async function connect(req, body) {
   const coexistence = number.is_on_biz_app ?? input.mode === 'coexistence';
   const accountId = await save(req, { wabaId, number, phone, token, coexistence });
   await runSetup(accountId, { pin: input.pin, number });
-  return accounts.getPrimary(req.user.tenantId);
+  return accounts.getPublic(req.user.tenantId, accountId);
 }
 
+/**
+ * The same number connected again updates its row (its chats stay with it); any other number is
+ * added next to the ones already connected. A number connected to another tenant is refused.
+ */
 async function save(req, { wabaId, number, phone, token, coexistence }) {
   const id = await withTx(async (c) => {
-    const { rows: [before] } = await c.query(`SELECT * FROM whatsapp_accounts WHERE tenant_id = $1 AND is_primary FOR UPDATE`, [req.user.tenantId]);
+    const { rows: [before] } = await c.query(`SELECT * FROM whatsapp_accounts WHERE phone_number_id = $1 FOR UPDATE`, [number.id]);
+    if (before && before.tenant_id !== req.user.tenantId) throw conflict('This number is already connected to another account.');
+    // The first number, or one replacing a disconnected default, becomes the default.
+    const { rows: [dflt] } = await c.query(
+      `SELECT id, status FROM whatsapp_accounts WHERE tenant_id = $1 AND is_primary FOR UPDATE`, [req.user.tenantId]);
     const values = [phone, number.verified_name || null, number.id, wabaId, encrypt(token), coexistence];
     // A fresh onboarding may import again, so the sync columns start over. The saved PIN belongs to one number only.
     const { rows: [saved] } = before
@@ -124,8 +132,14 @@ async function save(req, { wabaId, number, phone, token, coexistence }) {
                 history_sync_status = NULL, history_sync_request_id = NULL, history_sync_progress = NULL
           WHERE id = $1 RETURNING id`, [before.id, ...values])
       : await c.query(
-        `INSERT INTO whatsapp_accounts (tenant_id, display_phone, display_name, phone_number_id, waba_id, access_token_enc, is_coexistence, connection_type, connected_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,'embedded',now()) RETURNING id`, [req.user.tenantId, ...values]);
+        `INSERT INTO whatsapp_accounts (tenant_id, display_phone, display_name, phone_number_id, waba_id, access_token_enc, is_coexistence, connection_type, connected_at,
+                                        brand_name, is_primary, sort_order)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'embedded',now(), $3, false,
+                 (SELECT COALESCE(max(sort_order), -1) + 1 FROM whatsapp_accounts WHERE tenant_id = $1)) RETURNING id`, [req.user.tenantId, ...values]);
+    if (!dflt || (dflt.status === 'disconnected' && dflt.id !== saved.id)) {
+      await c.query(`UPDATE whatsapp_accounts SET is_primary = false WHERE tenant_id = $1 AND is_primary`, [req.user.tenantId]);
+      await c.query(`UPDATE whatsapp_accounts SET is_primary = true WHERE id = $1`, [saved.id]);
+    }
     const pick = (r) => r && { display_phone: r.display_phone, phone_number_id: r.phone_number_id, waba_id: r.waba_id, is_coexistence: r.is_coexistence };
     await audit.fromReq(req, {
       action: 'whatsapp_account.connect', entityType: 'whatsapp_account', entityId: saved.id, before: pick(before),
@@ -214,26 +228,29 @@ function setupHint(key, err) {
   return err.message;
 }
 
-const finishSchema = z.object({ pin: z.string().regex(/^\d{6}$/, 'The PIN is 6 digits').optional().nullable() }).strict();
+const finishSchema = z.object({
+  pin: z.string().regex(/^\d{6}$/, 'The PIN is 6 digits').optional().nullable(),
+  account_id: z.string().uuid().optional(),
+}).strict();
 
 /** POST /settings/whatsapp/finish-setup: repeat the steps after a failure. */
 async function finishSetup(req, body) {
-  const { pin } = parse(finishSchema, body || {});
+  const { pin, account_id: accountId } = parse(finishSchema, body || {});
   const missing = missingSettings();
   if (missing.length) throw new HttpError(503, `Connecting is not set up on the server yet. Missing: ${missing.join(', ')}`);
-  const acc = await accounts.getPrimary(req.user.tenantId);
+  const acc = await accounts.getPublic(req.user.tenantId, accountId);
   if (!acc || acc.connection_type !== 'embedded' || acc.status === 'disconnected') throw notFound('Connect the number with Facebook first');
   const steps = await runSetup(acc.id, { pin });
   await audit.fromReq(req, { action: 'whatsapp_account.finish_setup', entityType: 'whatsapp_account', entityId: acc.id, after: { ok: steps.every((s) => s.ok) } });
-  return accounts.getPrimary(req.user.tenantId);
+  return accounts.getPublic(req.user.tenantId, acc.id);
 }
 
 /**
  * Stop using the number here. Chats, bookings and contacts stay. The row is kept (conversations
  * belong to it) without its token.
  */
-async function disconnect(req) {
-  const pub = await accounts.getPrimary(req.user.tenantId);
+async function disconnect(req, accountId = null) {
+  const pub = await accounts.getPublic(req.user.tenantId, accountId);
   if (!pub || pub.status === 'disconnected') throw notFound('No number is connected');
   const acc = await accounts.getForSending(pub.id);
   // Best effort on Meta's side. Only unsubscribe when this is the account's only number, so that
@@ -251,13 +268,23 @@ async function disconnect(req) {
     await c.query(
       `UPDATE whatsapp_accounts SET status = 'disconnected', access_token_enc = NULL, setup_steps = '[]', last_health_status = '{}',
               contacts_sync_status = NULL, history_sync_status = NULL, history_sync_progress = NULL WHERE id = $1`, [acc.id]);
+    // Another connected number takes over as the default.
+    if (acc.is_primary) {
+      const { rows: [next] } = await c.query(
+        `SELECT id FROM whatsapp_accounts WHERE tenant_id = $1 AND id <> $2 AND status <> 'disconnected' ORDER BY sort_order, created_at LIMIT 1`,
+        [req.user.tenantId, acc.id]);
+      if (next) {
+        await c.query(`UPDATE whatsapp_accounts SET is_primary = false WHERE id = $1`, [acc.id]);
+        await c.query(`UPDATE whatsapp_accounts SET is_primary = true WHERE id = $1`, [next.id]);
+      }
+    }
     await audit.fromReq(req, {
       action: 'whatsapp_account.disconnect', entityType: 'whatsapp_account', entityId: acc.id,
       before: { status: pub.status, display_phone: pub.display_phone }, after: { status: 'disconnected' },
     }, c);
   });
   accounts.clearRouteCache();
-  return accounts.getPrimary(req.user.tenantId);
+  return accounts.getPublic(req.user.tenantId, acc.id);
 }
 
 module.exports = { signupConfig, connect, finishSetup, disconnect };

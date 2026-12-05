@@ -8,6 +8,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
+import { NativeSelect } from '@/components/ui/native-select';
+import { numberLabel } from '@/components/BrandBadge';
 import { api, errorMessage } from '@/lib/api';
 import { useAuth } from '@/hooks/useAuth';
 import { cn } from '@/lib/utils';
@@ -28,17 +30,29 @@ export default function WhatsAppSettings() {
   const { can } = useAuth();
   const canWrite = can('settings:write');
   const { data, isLoading } = useWhatsApp();
+  const [selected, setSelected] = useState(null);
   if (isLoading) return <p className="text-sm text-muted-foreground">Loading…</p>;
-  const { account, webhook } = data;
+  const { webhook, accounts = [] } = data;
+  const account = accounts.find((a) => a.id === selected) || data.account;
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
-      <ConnectionCard account={account} canWrite={canWrite} envToken={webhook.env_token_configured} />
-      <div className="space-y-4">
-        <StatusCard account={account} canWrite={canWrite} />
-        <WebhookCard webhook={webhook} />
+    <div className="space-y-4">
+      {accounts.length > 1 && (
+        <label className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="font-bold">Number</span>
+          <NativeSelect className="w-80" value={account?.id || ''} onChange={(v) => setSelected(v)} aria-label="Which WhatsApp number"
+            options={accounts.map((a) => [a.id, `${numberLabel(a)}${a.is_primary ? ' (default)' : ''}${a.status === 'disconnected' ? ' (disconnected)' : ''}`])} />
+          <Link to="/connect" className="text-xs font-bold text-primary hover:underline">Add or manage numbers</Link>
+        </label>
+      )}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <ConnectionCard key={account?.id || 'none'} account={account} canWrite={canWrite} envToken={webhook.env_token_configured} />
+        <div className="space-y-4">
+          <StatusCard account={account} canWrite={canWrite} />
+          <WebhookCard webhook={webhook} />
+        </div>
+        {account && canWrite && <TestMessageCard key={account.id} account={account} />}
+        <EventsCard />
       </div>
-      {account && canWrite && <TestMessageCard />}
-      <EventsCard />
     </div>
   );
 }
@@ -54,7 +68,7 @@ function ConnectionCard({ account, canWrite, envToken }) {
   }, [account]);
   const save = useMutation({
     mutationFn: async () => {
-      const body = { ...form };
+      const body = { ...form, ...(account ? { account_id: account.id } : {}) };
       if (!body.access_token) delete body.access_token;
       return (await api.put('/settings/whatsapp', body)).data.account;
     },
@@ -107,7 +121,7 @@ function ConnectionCard({ account, canWrite, envToken }) {
 function StatusCard({ account, canWrite }) {
   const qc = useQueryClient();
   const check = useMutation({
-    mutationFn: async () => (await api.post('/settings/whatsapp/health')).data,
+    mutationFn: async () => (await api.post('/settings/whatsapp/health', { account_id: account.id })).data,
     onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ['wa-settings'] });
       r.result.ok ? toast.success(`Connected: ${r.result.verified_name}`) : toast.error(r.result.error);
@@ -193,13 +207,13 @@ function WebhookCard({ webhook }) {
   );
 }
 
-function TestMessageCard() {
+function TestMessageCard({ account }) {
   const [phone, setPhone] = useState('');
   const [type, setType] = useState('template');
   const [text, setText] = useState('Hello from BalloonsBuzz 🎈');
   const [sentId, setSentId] = useState(null);
   const send = useMutation({
-    mutationFn: async () => (await api.post('/settings/whatsapp/test-message', { phone, type, ...(type === 'text' ? { text } : {}) })).data.message,
+    mutationFn: async () => (await api.post('/settings/whatsapp/test-message', { phone, type, account_id: account.id, ...(type === 'text' ? { text } : {}) })).data.message,
     onSuccess: (m) => setSentId(m.id),
     onError: (e) => toast.error(errorMessage(e)),
   });
@@ -213,7 +227,7 @@ function TestMessageCard() {
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2"><PaperPlaneTilt size={18} /> Send a test message</CardTitle>
-        <CardDescription>Plain text only works if that number messaged this WhatsApp number in the last 24 hours. Otherwise use the <code>hello_world</code> template.</CardDescription>
+        <CardDescription>From {numberLabel(account)}. Plain text only works if that number messaged this WhatsApp number in the last 24 hours. Otherwise use the <code>hello_world</code> template.</CardDescription>
       </CardHeader>
       <CardContent>
         <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); setSentId(null); send.mutate(); }}>

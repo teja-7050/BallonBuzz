@@ -1,4 +1,5 @@
-// The WhatsApp number connection (one primary account per tenant).
+// The WhatsApp numbers of a tenant: one per brand. The default (is_primary) number is used when
+// nothing says which one, e.g. a test message without a chosen number.
 const { z } = require('zod');
 const { env } = require('../config/env');
 const { query, withTx } = require('../db/pool');
@@ -11,7 +12,9 @@ const graph = require('./graph');
 const PUBLIC_COLS = `id, display_phone, display_name, phone_number_id, waba_id, status, is_primary,
   read_receipts_enabled, last_health_check_at, last_health_status, created_at, updated_at,
   connection_type, is_coexistence, setup_steps, connected_at, contacts_sync_status, history_sync_status, history_sync_progress,
+  brand_name, short_code, color, sort_order, bot_enabled, agent_instructions,
   (access_token_enc IS NOT NULL) AS has_saved_token`;
+const ORDER = `is_primary DESC, sort_order, created_at`;
 
 function present(row) {
   if (!row) return null;
@@ -22,6 +25,23 @@ async function getPrimary(tenantId) {
   const { rows } = await query(`SELECT ${PUBLIC_COLS} FROM whatsapp_accounts WHERE tenant_id = $1 AND is_primary`, [tenantId]);
   return present(rows[0]);
 }
+
+/** Every number of the tenant, the default first. */
+async function list(tenantId) {
+  const { rows } = await query(`SELECT ${PUBLIC_COLS} FROM whatsapp_accounts WHERE tenant_id = $1 ORDER BY ${ORDER}`, [tenantId]);
+  return rows.map(present);
+}
+
+/** One number of this tenant (never another tenant's); without an id, the default number. */
+async function getPublic(tenantId, accountId = null) {
+  if (!accountId) return getPrimary(tenantId);
+  const { rows } = await query(`SELECT ${PUBLIC_COLS} FROM whatsapp_accounts WHERE tenant_id = $1 AND id = $2`, [tenantId, accountId]);
+  if (!rows[0]) throw notFound('WhatsApp number not found');
+  return present(rows[0]);
+}
+
+/** What the brand is called in messages and prompts. */
+const brandOf = (acc) => acc?.brand_name || acc?.display_name || null;
 
 /** Full row incl. decrypted token, for sending. Never return this to a client. */
 async function getForSending(accountId) {
@@ -53,6 +73,7 @@ const upsertSchema = z.object({
   waba_id: z.string().trim().regex(/^\d{6,25}$/, 'WhatsApp Business Account ID is numeric'),
   access_token: z.string().trim().min(20).max(1000).optional(),
   read_receipts_enabled: z.boolean().optional(),
+  account_id: z.string().uuid().optional(),
 }).strict();
 
 async function upsertPrimary(req, body) {
@@ -62,8 +83,11 @@ async function upsertPrimary(req, body) {
   const tokenEnc = input.access_token ? encrypt(input.access_token) : undefined;
 
   await withTx(async (c) => {
-    const { rows: existing } = await c.query(`SELECT * FROM whatsapp_accounts WHERE tenant_id = $1 AND is_primary FOR UPDATE`, [req.user.tenantId]);
+    const { rows: existing } = input.account_id
+      ? await c.query(`SELECT * FROM whatsapp_accounts WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [req.user.tenantId, input.account_id])
+      : await c.query(`SELECT * FROM whatsapp_accounts WHERE tenant_id = $1 AND is_primary FOR UPDATE`, [req.user.tenantId]);
     const before = existing[0];
+    if (input.account_id && !before) throw notFound('WhatsApp number not found');
     let saved;
     if (before) {
       const { rows } = await c.query(
@@ -79,8 +103,8 @@ async function upsertPrimary(req, body) {
       saved = rows[0];
     } else {
       const { rows } = await c.query(
-        `INSERT INTO whatsapp_accounts (tenant_id, display_phone, display_name, phone_number_id, waba_id, access_token_enc, read_receipts_enabled)
-         VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7, true)) RETURNING id`,
+        `INSERT INTO whatsapp_accounts (tenant_id, display_phone, display_name, phone_number_id, waba_id, access_token_enc, read_receipts_enabled, is_primary)
+         VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7, true), NOT EXISTS (SELECT 1 FROM whatsapp_accounts WHERE tenant_id = $1 AND is_primary)) RETURNING id`,
         [req.user.tenantId, phone, input.display_name ?? null, input.phone_number_id, input.waba_id, tokenEnc ?? null, input.read_receipts_enabled ?? null]);
       saved = rows[0];
     }
@@ -91,12 +115,52 @@ async function upsertPrimary(req, body) {
     }, c);
   });
   clearRouteCache();
-  return getPrimary(req.user.tenantId);
+  return input.account_id ? getPublic(req.user.tenantId, input.account_id) : getPrimary(req.user.tenantId);
+}
+
+const HEX = /^#[0-9a-fA-F]{6}$/;
+const brandSchema = z.object({
+  brand_name: z.string().trim().min(1).max(60).nullable(),
+  short_code: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,6}$/, 'Use 1-6 letters or digits, e.g. BB').nullable(),
+  color: z.string().regex(HEX, 'Use a colour like #e0457b').nullable(),
+  sort_order: z.coerce.number().int().min(0).max(999),
+  bot_enabled: z.boolean(),
+  agent_instructions: z.string().trim().max(4000).nullable(),
+  is_default: z.literal(true),
+}).partial().strict();
+
+/** PATCH /settings/whatsapp/accounts/:id: brand, colour, bot switch, extra AI instructions, default number. */
+async function updateBrand(req, accountId, body) {
+  const patch = parse(brandSchema, body);
+  await withTx(async (c) => {
+    const { rows: [before] } = await c.query(`SELECT * FROM whatsapp_accounts WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [req.user.tenantId, accountId]);
+    if (!before) throw notFound('WhatsApp number not found');
+    const { is_default: makeDefault, ...fields } = patch;
+    if (fields.short_code) {
+      const { rows: [clash] } = await c.query(
+        `SELECT 1 FROM whatsapp_accounts WHERE tenant_id = $1 AND id <> $2 AND short_code = $3 AND status <> 'disconnected'`,
+        [req.user.tenantId, accountId, fields.short_code]);
+      if (clash) throw conflict(`Another number already uses the short code ${fields.short_code}`);
+    }
+    const keys = Object.keys(fields);
+    if (keys.length) {
+      await c.query(`UPDATE whatsapp_accounts SET ${keys.map((k, i) => `${k} = $${i + 2}`).join(', ')} WHERE id = $1`,
+        [accountId, ...keys.map((k) => (fields[k] === '' ? null : fields[k]))]);
+    }
+    if (makeDefault && !before.is_primary) {
+      if (before.status === 'disconnected') throw conflict('Connect this number before making it the default');
+      await c.query(`UPDATE whatsapp_accounts SET is_primary = false WHERE tenant_id = $1 AND is_primary`, [req.user.tenantId]);
+      await c.query(`UPDATE whatsapp_accounts SET is_primary = true WHERE id = $1`, [accountId]);
+    }
+    const pick = (r) => Object.fromEntries(Object.keys(patch).map((k) => [k, k === 'is_default' ? r.is_primary : r[k]]));
+    await audit.fromReq(req, { action: 'whatsapp_account.brand', entityType: 'whatsapp_account', entityId: accountId, before: pick(before), after: patch }, c);
+  });
+  return getPublic(req.user.tenantId, accountId);
 }
 
 /** Calls Meta to confirm the number + token work; stores the result. */
-async function healthCheck(req) {
-  const acc = await getPrimary(req.user.tenantId);
+async function healthCheck(req, accountId = null) {
+  const acc = await getPublic(req.user.tenantId, accountId);
   if (!acc) throw notFound('Connect a WhatsApp number first');
   if (acc.status === 'disconnected') throw conflict('This number is disconnected. Connect it again first.');
   const full = await getForSending(acc.id);
@@ -113,7 +177,7 @@ async function healthCheck(req) {
   await query(`UPDATE whatsapp_accounts SET status = $2, last_health_check_at = now(), last_health_status = $3 WHERE id = $1`,
     [acc.id, status, JSON.stringify(result)]);
   await audit.fromReq(req, { action: 'whatsapp_account.health_check', entityType: 'whatsapp_account', entityId: acc.id, after: { status } });
-  return { account: await getPrimary(req.user.tenantId), result };
+  return { account: await getPublic(req.user.tenantId, acc.id), result };
 }
 
 function webhookInfo() {
@@ -127,4 +191,4 @@ function webhookInfo() {
   };
 }
 
-module.exports = { getPrimary, getForSending, routeByPhoneNumberId, clearRouteCache, upsertPrimary, healthCheck, webhookInfo };
+module.exports = { getPrimary, getPublic, list, brandOf, updateBrand, getForSending, routeByPhoneNumberId, clearRouteCache, upsertPrimary, healthCheck, webhookInfo };

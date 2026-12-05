@@ -11,6 +11,9 @@ import { api, errorMessage, apiUrl } from '@/lib/api';
 import { inr } from '@/lib/money';
 import { cn } from '@/lib/utils';
 import { useAgentConfig } from './useAgentConfig';
+import { NativeSelect } from '@/components/ui/native-select';
+import { numberLabel } from '@/components/BrandBadge';
+import { useAuth } from '@/hooks/useAuth';
 
 // Venue pins to try distance charges (approximate area centres).
 const PINS = [
@@ -72,7 +75,11 @@ export default function TestChatPage() {
     // The server may still have answered (lost connection, timeout): show the chat as it is now.
     onError: (e) => { qc.invalidateQueries({ queryKey: ['sandbox'] }); toast.error(errorMessage(e)); },
   });
-  const reset = useMutation({ mutationFn: async () => (await api.post('/agent/sandbox/reset')).data, onSuccess: put });
+  const reset = useMutation({ mutationFn: async (accountId) => (await api.post('/agent/sandbox/reset', accountId ? { whatsapp_account_id: accountId } : {})).data, onSuccess: put });
+  // With several numbers (brands), the tester picks whose customer to play.
+  const { can } = useAuth();
+  const numbers = useQuery({ queryKey: ['wa-settings'], queryFn: async () => (await api.get('/settings/whatsapp')).data, enabled: can('settings:read') });
+  const live = (numbers.data?.accounts || []).filter((a) => a.status !== 'disconnected' || a.id === state?.conversation?.whatsapp_account_id);
   const resume = useMutation({ mutationFn: async () => (await api.post('/agent/sandbox/resume')).data, onSuccess: put });
 
   const mode = state?.conversation?.handling_mode;
@@ -81,7 +88,16 @@ export default function TestChatPage() {
       <PageHeader
         title="Test chat"
         description="Chat as a customer. This is the real AI with your prompt, prices and photos, but nothing is sent on WhatsApp."
-        actions={<Button variant="outline" onClick={() => reset.mutate()} disabled={reset.isPending || say.isPending}><ArrowCounterClockwise size={16} /> New chat</Button>}
+        actions={(
+          <div className="flex flex-wrap items-center gap-2">
+            {live.length > 1 && (
+              <NativeSelect className="w-64" aria-label="Test as a customer of" value={state?.conversation?.whatsapp_account_id || ''}
+                disabled={reset.isPending || say.isPending} onChange={(v) => v && reset.mutate(v)}
+                options={live.map((a) => [a.id, `As a customer of ${numberLabel(a)}`])} />
+            )}
+            <Button variant="outline" onClick={() => reset.mutate(state?.conversation?.whatsapp_account_id)} disabled={reset.isPending || say.isPending}><ArrowCounterClockwise size={16} /> New chat</Button>
+          </div>
+        )}
       />
       {cfg && !cfg.is_enabled && <Banner>The bot is switched off in <Link to="/ai/agent" className="font-bold underline">AI Agent</Link>, so it won’t answer here or on WhatsApp.</Banner>}
       {cfg && cfg.api_key_source === 'none' && <Banner>No API key for {cfg.provider}: add {cfg.env_key_name} to the server .env or save one in AI Agent → Model & API key.</Banner>}
@@ -126,7 +142,7 @@ function ChatPane({ state, mode, pending, sending, onSend, onResume }) {
       <div className="flex items-center gap-2 border-b px-3 py-2.5">
         <span className="flex size-9 items-center justify-center rounded-full bg-primary/10 text-primary"><Robot size={20} /></span>
         <div className="min-w-0 flex-1">
-          <p className="font-extrabold">BalloonsBuzz</p>
+          <p className="font-extrabold">{state?.conversation?.brand_name || 'BalloonsBuzz'}</p>
           <p className="text-xs text-muted-foreground">{pending ? 'typing…' : mode === 'bot' ? 'AI assistant' : 'A team member has this chat'}</p>
         </div>
         {mode && mode !== 'bot' && <Button size="sm" variant="secondary" onClick={onResume}><Play size={14} /> Resume bot</Button>}

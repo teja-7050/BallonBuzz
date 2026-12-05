@@ -3,7 +3,7 @@
 const { query, withTx } = require('../db/pool');
 const { badRequest, notFound, conflict } = require('../lib/errors');
 const graph = require('../whatsapp/graph');
-const { getForSending } = require('../whatsapp/account.service');
+const { getForSending, brandOf } = require('../whatsapp/account.service');
 const { placeholders, VARIABLE_KEYS } = require('./render');
 
 const PURPOSES = ['booking_confirmation', 'advance_reminder', 'event_reminder', 'review_request', 'quote_followup', 'handover_alert', 'broadcast'];
@@ -43,20 +43,36 @@ const RECOMMENDED = [
   },
 ];
 
-async function accountFor(tenantId) {
-  const { rows: [a] } = await query(`SELECT id FROM whatsapp_accounts WHERE tenant_id = $1 AND is_primary`, [tenantId]);
+/** The number to call Meta with: the chosen one, or the default number. */
+async function accountFor(tenantId, accountId = null) {
+  const { rows: [a] } = accountId
+    ? await query(`SELECT id FROM whatsapp_accounts WHERE tenant_id = $1 AND id = $2`, [tenantId, accountId])
+    : await query(`SELECT id FROM whatsapp_accounts WHERE tenant_id = $1 AND is_primary`, [tenantId]);
+  if (accountId && !a) throw notFound('WhatsApp number not found');
   const acc = a && await getForSending(a.id);
   // Templates live in the WhatsApp Business Account: without a connected number there is nothing to call.
   if (!acc || acc.status === 'disconnected' || !acc.token || !acc.waba_id) {
-    throw conflict('Connect your WhatsApp number first (Connect number page), then try again.');
+    throw conflict(`Connect your WhatsApp number first${accountId && acc ? ` (${brandOf(acc) || acc.display_phone})` : ''} (Connect number page), then try again.`);
   }
   return acc;
 }
 
+/**
+ * The ready-made templates as one number submits them: its brand name in the text, its short code
+ * as the name prefix (bb_booking_confirmed for BalloonsBuzz, bu_booking_confirmed for "BU").
+ */
+function recommendedFor(acc) {
+  const prefix = (acc?.short_code || 'BB').toLowerCase();
+  const brand = brandOf(acc) || 'BalloonsBuzz';
+  return RECOMMENDED.map((r) => ({ ...r, base: r.name, name: r.name.replace(/^bb_/, `${prefix}_`), body: r.body.replace(/BalloonsBuzz/g, brand) }));
+}
+
 async function list(tenantId) {
   const { rows } = await query(
-    `SELECT t.*, (SELECT count(*)::int FROM broadcasts b WHERE b.template_id = t.id AND b.deleted_at IS NULL) AS broadcasts
-       FROM templates t WHERE t.tenant_id = $1 ORDER BY (t.status = 'approved') DESC, t.name, t.language`, [tenantId]);
+    `SELECT t.*, wa.brand_name, wa.short_code, wa.color, wa.display_phone,
+            (SELECT count(*)::int FROM broadcasts b WHERE b.template_id = t.id AND b.deleted_at IS NULL) AS broadcasts
+       FROM templates t LEFT JOIN whatsapp_accounts wa ON wa.id = t.whatsapp_account_id
+      WHERE t.tenant_id = $1 ORDER BY (t.status = 'approved') DESC, t.name, t.language, wa.sort_order`, [tenantId]);
   return rows.map((t) => ({ ...t, placeholders: placeholders(t.components) }));
 }
 
@@ -66,9 +82,20 @@ async function get(tenantId, id) {
   return { ...t, placeholders: placeholders(t.components) };
 }
 
-/** Pulls every template of the WhatsApp Business Account. Admin settings (purpose, mapping) are kept. */
-async function sync(tenantId) {
-  const acc = await accountFor(tenantId);
+/** Pulls the templates of every connected number (or just one). Admin settings (purpose, mapping) are kept. */
+async function sync(tenantId, accountId = null) {
+  const ids = accountId ? [accountId] : (await query(
+    `SELECT id FROM whatsapp_accounts WHERE tenant_id = $1 AND status <> 'disconnected' ORDER BY is_primary DESC, sort_order`, [tenantId])).rows.map((r) => r.id);
+  if (!ids.length) await accountFor(tenantId);   // the "connect your number first" message
+  const total = { total: 0, added: 0, updated: 0 };
+  for (const id of ids) {
+    const r = await syncOne(tenantId, await accountFor(tenantId, id));
+    total.total += r.total; total.added += r.added; total.updated += r.updated;
+  }
+  return total;
+}
+
+async function syncOne(tenantId, acc) {
   const found = [];
   let after = null;
   for (let page = 0; page < 20; page += 1) {
@@ -104,7 +131,7 @@ async function sync(tenantId) {
       [acc.id, keys]);
   });
   // A template that maps to a recommended one gets its purpose and mapping automatically.
-  for (const r of RECOMMENDED) {
+  for (const r of recommendedFor(acc)) {
     await query(
       `UPDATE templates SET purpose = COALESCE(purpose, $3), variable_map = CASE WHEN variable_map = '{}'::jsonb THEN $4::jsonb ELSE variable_map END
         WHERE whatsapp_account_id = $1 AND name = $2`, [acc.id, r.name, r.purpose, JSON.stringify(r.map)]);
@@ -133,10 +160,11 @@ async function update(tenantId, id, { purpose, variable_map: map }) {
 }
 
 /** Sends one of the RECOMMENDED templates to Meta for approval. */
-async function submitRecommended(tenantId, name) {
-  const r = RECOMMENDED.find((x) => x.name === name);
+async function submitRecommended(tenantId, name, accountId = null) {
+  const acc = await accountFor(tenantId, accountId);
+  // Either the generic name (bb_…) or this number's own (bu_…).
+  const r = recommendedFor(acc).find((x) => x.name === name || x.base === name);
   if (!r) throw notFound('Unknown template');
-  const acc = await accountFor(tenantId);
   const res = await graph.post(`${acc.waba_id}/message_templates`, {
     name: r.name, language: r.language, category: r.category,
     components: [{ type: 'BODY', text: r.body, example: { body_text: [r.examples] } }],
@@ -160,4 +188,4 @@ async function forPurpose(tenantId, purpose, accountId = null) {
   return t || null;
 }
 
-module.exports = { list, get, sync, update, submitRecommended, forPurpose, RECOMMENDED, PURPOSES };
+module.exports = { list, get, sync, update, submitRecommended, forPurpose, recommendedFor, RECOMMENDED, PURPOSES };

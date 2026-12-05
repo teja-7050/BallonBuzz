@@ -16,7 +16,11 @@ function sandboxPhone(userId) {
   return `1999${String(n).padStart(8, '0')}`;
 }
 
-async function ensure(user) {
+/**
+ * The tester's chat. It plays the customer of one number (brand): the default number unless the
+ * tester picked another one with "New chat".
+ */
+async function ensure(user, accountId = null) {
   const phone = sandboxPhone(user.id);
   return withTx(async (c) => {
     const { rows: [contact] } = await c.query(
@@ -26,8 +30,10 @@ async function ensure(user) {
     const { rows: [existing] } = await c.query(`SELECT id FROM conversations WHERE contact_id = $1 AND is_sandbox`, [contact.id]);
     if (existing) return existing.id;
     const { rows: [conv] } = await c.query(
-      `INSERT INTO conversations (tenant_id, contact_id, whatsapp_account_id, is_sandbox) VALUES ($1,$2,NULL,true) RETURNING id`,
-      [user.tenantId, contact.id]);
+      `INSERT INTO conversations (tenant_id, contact_id, whatsapp_account_id, is_sandbox)
+       VALUES ($1,$2,COALESCE((SELECT id FROM whatsapp_accounts WHERE tenant_id = $1 AND id = $3),
+                              (SELECT id FROM whatsapp_accounts WHERE tenant_id = $1 AND is_primary)),true) RETURNING id`,
+      [user.tenantId, contact.id, accountId]);
     return conv.id;
   });
 }
@@ -35,7 +41,9 @@ async function ensure(user) {
 async function state(user) {
   const conversationId = await ensure(user);
   const [conv, messages, lead, quotes, runs] = await Promise.all([
-    query(`SELECT id, handling_mode, needs_human, handover_reason FROM conversations WHERE id = $1`, [conversationId]),
+    query(`SELECT cv.id, cv.handling_mode, cv.needs_human, cv.handover_reason, cv.whatsapp_account_id,
+                  COALESCE(wa.brand_name, wa.display_name) AS brand_name, wa.color AS brand_color, wa.bot_enabled
+             FROM conversations cv LEFT JOIN whatsapp_accounts wa ON wa.id = cv.whatsapp_account_id WHERE cv.id = $1`, [conversationId]),
     query(`SELECT m.id, m.direction, m.sender_type, m.message_type, m.body, m.payload, m.status, m.is_internal_note, m.created_at, m.media_id,
                   m.gallery_item_id, COALESCE(a.thumb_url, a.public_url) AS image_url
              FROM messages m LEFT JOIN gallery_items g ON g.id = m.gallery_item_id LEFT JOIN gallery_assets a ON a.id = g.asset_id
@@ -104,7 +112,8 @@ async function customerSays(user, { text, location, image }) {
   return result;
 }
 
-async function reset(user) {
+/** A fresh test chat, optionally as a customer of another number (brand). */
+async function reset(user, accountId = null) {
   await withTx(async (c) => {
     const { rows: [ct] } = await c.query(`SELECT id FROM contacts WHERE tenant_id = $1 AND phone = $2 AND source = 'sandbox'`, [user.tenantId, sandboxPhone(user.id)]);
     if (!ct) return;
@@ -112,6 +121,7 @@ async function reset(user) {
     await c.query(`DELETE FROM bookings WHERE contact_id = $1`, [ct.id]);
     await c.query(`DELETE FROM contacts WHERE id = $1`, [ct.id]);
   });
+  await ensure(user, accountId);
 }
 
 async function resume(user) {

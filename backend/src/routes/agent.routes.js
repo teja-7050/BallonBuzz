@@ -62,7 +62,8 @@ router.post('/sandbox/messages', write, limits.aiTestChat, ah(async (req, res) =
 }));
 
 router.post('/sandbox/reset', write, ah(async (req, res) => {
-  await sandbox.reset(req.user);
+  const accountId = req.body?.whatsapp_account_id ? parse(z.string().uuid(), req.body.whatsapp_account_id) : null;
+  await sandbox.reset(req.user, accountId);
   res.json(await sandbox.state(req.user));
 }));
 
