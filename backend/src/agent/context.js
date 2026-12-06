@@ -174,7 +174,7 @@ async function contextBlock({ tenantId, conversationId, now = new Date() }) {
     `Team: ${open ? 'online now' : 'offline now (outside working hours): you still help, but say a person confirms bookings when the team is back'}.`,
     `Customer: ${conv?.name || 'name unknown'}.`,
     '',
-    ...(closed ? ['', `Enquiry closed just now (${closed.lost_reason}): reply once, kindly and briefly. No photos, prices or questions; they can message any time.`] : []),
+    ...(closed ? ['', `Enquiry lost just now (${closed.lost_reason}): reply once, kindly and briefly. No photos, prices or questions; they can message any time.`] : []),
     '',
     '### What we know about the event',
     lead ? [

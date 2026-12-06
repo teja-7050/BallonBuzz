@@ -102,7 +102,8 @@ async function sendPhotos(a, ctx) {
   const cfg = ctx.toolConfig.send_photos || {};
   const lead = await leads.get(ctx.conversationId);
   const { rows: sent } = await query(`SELECT DISTINCT gallery_item_id FROM messages WHERE conversation_id = $1 AND gallery_item_id IS NOT NULL`, [ctx.conversationId]);
-  const limit = Math.min(a.count || cfg.default_count || 3, cfg.max_count || 5);
+  // Always a batch of 5 (the owner's rule), unless fewer are left.
+  const limit = Math.min(5, cfg.max_count || 5);
   // Models often put a design category in `theme` ("ring frame"): use it as the category.
   let { theme } = a;
   let packageRef = a.package_key;
@@ -264,11 +265,24 @@ async function checkNegotiation(a, ctx) {
   const currentAsk = Number(q.final_price);
   const { rows: [rule] } = q.negotiation_rule_id
     ? await query(`SELECT * FROM negotiation_rules WHERE id = $1`, [q.negotiation_rule_id]) : { rows: [null] };
+  const before = await leads.negotiationState(ctx.conversationId);
   const r = engine.negotiate({ full, floor, offer: a.requested_price, currentAsk, roundsUsed: q.rounds_used, rule });
 
-  // Already at our lowest and the customer still wants less: a person decides.
-  const escalate = r.below_floor && r.decision === 'final_offer' && currentAsk === floor;
-  const status = escalate ? 'escalated' : r.decision === 'accept' ? 'accepted' : 'negotiating';
+  // Bargaining is over (3 asks, or already at our lowest): the price stays, no more discount talk.
+  // The bot keeps helping with everything else; nobody is pulled in.
+  if (r.decision !== 'accept' && before.over) {
+    await query(
+      `INSERT INTO quote_events (tenant_id, quote_id, conversation_id, event_type, requested_price, offered_price, actor_type, metadata)
+       VALUES ($1,$2,$3,'counter_request',$4,NULL,'customer',$5)`,
+      [ctx.tenantId, q.id, ctx.conversationId, a.requested_price, JSON.stringify({ after_limit: true, run_id: ctx.runId })]);
+    return {
+      quote_id: q.id, decision: 'no_more_discount', price: currentAsk, is_lowest: true,
+      instruction: `Bargaining is over: ${inr(currentAsk)} is the final price. Say so kindly in one short line, without apologising at length, `
+        + 'and do not discuss discounts again in this chat. Keep helping with anything else (design, date, venue, booking).',
+    };
+  }
+  const status = r.decision === 'accept' ? 'accepted' : 'negotiating';
+  const last = r.decision !== 'accept' && before.asks + 1 >= leads.NEGOTIATION_LIMIT;
   await withTx(async (c) => {
     await c.query(
       `UPDATE quotes SET final_price = $2, discount_amount = $3, rounds_used = $4, status = $5 WHERE id = $1`,
@@ -277,26 +291,20 @@ async function checkNegotiation(a, ctx) {
       `INSERT INTO quote_events (tenant_id, quote_id, conversation_id, event_type, requested_price, offered_price, actor_type, metadata)
        VALUES ($1,$2,$3,'counter_request',$4,NULL,'customer','{}'), ($1,$2,$3,$5,$4,$6,'bot',$7)`,
       [ctx.tenantId, q.id, ctx.conversationId, a.requested_price,
-        escalate ? 'escalated' : r.decision === 'accept' ? 'accepted' : 'counter_offer', r.price,
+        r.decision === 'accept' ? 'accepted' : 'counter_offer', r.price,
         JSON.stringify({ decision: r.decision, rounds_used: r.rounds_used, run_id: ctx.runId })]);
     await c.query(`UPDATE leads SET status = 'negotiating', last_activity_at = now() WHERE id = $1 AND status IN ('quoted','qualifying','new')`, [q.lead_id]);
   });
 
-  if (escalate) {
-    ctx.handover = {
-      trigger: 'discount_limit', reason: `Customer wants ${inr(a.requested_price)}; lowest allowed is ${inr(floor)}`,
-      metadata: { quote_id: q.id, requested_price: a.requested_price, floor_price: floor },
-    };
-    return { decision: 'escalate', instruction: 'A team member will reply about the price. Do not offer anything lower.' };
-  }
+  const final = r.decision === 'final_offer' || last;
   return {
     quote_id: q.id,
-    decision: r.decision,                         // accept | counter | final_offer
+    decision: r.decision === 'accept' ? 'accept' : final ? 'final_offer' : 'counter',
     price: r.price,
-    is_lowest: r.at_floor,
+    is_lowest: r.at_floor || final,
     instruction: r.decision === 'accept' ? `Agree to ${inr(r.price)}.`
-      : r.decision === 'counter' ? `Offer ${inr(r.price)} warmly. Do not call it your best or final price, and do not go lower in this message.`
-        : `${inr(r.price)} is the best price. Say so kindly; do not offer anything lower.`,
+      : !final ? `Offer ${inr(r.price)} warmly. Do not call it your best or final price, and do not go lower in this message.`
+        : `${inr(r.price)} is the final price. Say so kindly and mention the value (setup, quality, on time); do not offer anything lower, now or later.`,
   };
 }
 

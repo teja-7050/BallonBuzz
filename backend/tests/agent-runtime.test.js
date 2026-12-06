@@ -114,11 +114,10 @@ describe('(a) qualifying the details', () => {
 
       llm.script(call('send_photos', { theme: 'zorbo', count: 1, date_not_fixed: true }), say('Here is one 🎈'));
       s = await chat('date not fixed yet, just show');
-      expect(toolResult(llm.requests[5].body, 'send_photos').sent).toHaveLength(1);
+      expect(toolResult(llm.requests[5].body, 'send_photos').sent.length).toBeGreaterThan(0);
 
       llm.script(call('update_lead', { event_date: '2026-12-20' }), call('send_photos', { theme: 'zorbo', count: 1 }), say('Another one 🎈'));
       await chat('ok it is 20 Dec');
-      expect(toolResult(llm.requests[8].body, 'send_photos').sent).toHaveLength(1);
       expect(toolResult(llm.requests[8].body, 'send_photos')).not.toHaveProperty('ask_date');
       // the date is known, the place is not: asked now, not after many messages
       expect(toolResult(llm.requests[8].body, 'send_photos').ask_venue).toMatch(/area or the location pin/);
@@ -162,7 +161,7 @@ describe('closing lost enquiries', () => {
     const s = await chat('Sorry, I am NOT interested anymore.');
     expect(await lostLead()).toEqual({ status: 'lost', lost_reason: 'Customer said "not interested anymore"' });
     expect(botTexts(s).at(-1)).toMatch(/thank you/);
-    expect(llm.requests.at(-1).body.messages[1].content).toMatch(/Enquiry closed just now/);
+    expect(llm.requests.at(-1).body.messages[1].content).toMatch(/Enquiry lost just now/);
     const { rows } = await pool.query(`SELECT f.status, f.cancel_reason FROM followups f JOIN conversations cv ON cv.id = f.conversation_id WHERE cv.is_sandbox`);
     expect(rows).toEqual([{ status: 'cancelled', cancel_reason: 'lead lost' }]);
     expect(await sandboxOptedIn()).toBe(true);
@@ -218,14 +217,15 @@ describe('(b) photos', () => {
     llm.script(call('send_photos', { theme: 'zorbo', package_key: 'two_frames', budget_min: 10000, budget_max: 12000, count: 2 }), say('Which one do you like? 😊'));
     const s1 = await chat('Show me zorbo 2 frame designs around 10-12k');
     const photos1 = s1.messages.filter((m) => m.message_type === 'image');
-    expect(photos1).toHaveLength(2);
+    expect(photos1).toHaveLength(3);                                  // a batch is up to 5: all three zorbo 2-frame designs
     for (const p of photos1) expect(p.body).toMatch(/₹1[01],000 – ₹1[12],000 \(estimate\)/);
 
     llm.script(call('send_photos', { theme: 'zorbo', package_key: 'two_frames', budget_min: 10000, budget_max: 12000, count: 2 }), say('Here are more!'));
     const s2 = await chat('more please');
     const photos = s2.messages.filter((m) => m.message_type === 'image');
-    expect(photos).toHaveLength(3);                                   // only one zorbo 2-frame photo was left
+    expect(photos).toHaveLength(3);                                   // none left: nothing is sent twice
     expect(new Set(photos.map((p) => p.gallery_item_id)).size).toBe(3);
+    expect(toolResult(llm.requests[3].body, 'send_photos').note).toMatch(/No new photos left|No photos for this combination/);
     expect(photos.some((p) => /WhatsApp Image/.test(p.body || ''))).toBe(false);   // generic names are never sent
     // the model is told what was already sent
     expect(llm.requests[2].body.messages[1].content).toMatch(/Photos already sent[\s\S]*photo_id/);
@@ -243,7 +243,7 @@ describe('(b) photos', () => {
 });
 
 describe('(c) negotiation below the floor', () => {
-  test('counter, then the lowest price, then a person takes over; the bot never says less than the floor', async () => {
+  test('at most 3 asks: counter, the lowest price, then no more discount talk; no handover, never below the floor', async () => {
     llm.script(
       call('get_pricing', { package_key: 'two_frames' }),
       (b) => say(`The 2-frame setup is ${inr(toolResult(b, 'get_pricing').total_price)} 🎈`),
@@ -254,7 +254,7 @@ describe('(c) negotiation below the floor', () => {
 
     const counter = (b) => {
       const r = toolResult(b, 'check_negotiation_limit');
-      return say(r.decision === 'escalate' ? 'Let me check with the team 🙏' : `I can do ${inr(r.price)} for you 😊`);
+      return say(r.decision === 'no_more_discount' ? `${inr(r.price)} is our final price 🙏` : `I can do ${inr(r.price)} for you 😊`);
     };
     llm.script(call('check_negotiation_limit', { quote_id: q.id, requested_price: 12000 }), counter);
     const s2 = await chat('12000 final?');
@@ -266,18 +266,67 @@ describe('(c) negotiation below the floor', () => {
 
     llm.script(call('check_negotiation_limit', { quote_id: q.id, requested_price: 12000 }), counter);
     const s4 = await chat('12000 or I go elsewhere');
-    expect(s4.result.outcome).toBe('handover');
-    expect(s4.conversation).toMatchObject({ handling_mode: 'human', needs_human: true });
-    expect(s4.quotes[0].status).toBe('escalated');
-    const ev = await one(`SELECT trigger, metadata FROM handover_events WHERE conversation_id = $1 ORDER BY created_at DESC LIMIT 1`, [s4.conversation.id]);
-    expect(ev).toMatchObject({ trigger: 'discount_limit', metadata: expect.objectContaining({ floor_price: 18000, requested_price: 12000 }) });
-    expect(s4.messages.some((m) => m.is_internal_note && /Handed over/.test(m.body))).toBe(true);
+    expect(s4.result.outcome).toBe('replied');
+    expect(s4.conversation).toMatchObject({ handling_mode: 'bot', needs_human: false });
+    expect(s4.quotes[0]).toMatchObject({ status: 'negotiating', final_price: '18000.00' });
+    expect(toolResult(llm.requests.at(-1).body, 'check_negotiation_limit')).toMatchObject({ decision: 'no_more_discount', price: 18000 });
+    expect(botTexts(s4).at(-1)).toBe('₹18,000 is our final price 🙏');
+    expect(s4.lead.status).toBe('negotiating');                       // still open: they may book at this price
+
+    // other questions are still answered as usual
+    llm.script(say('Setup takes about 2 hours 😊'));
+    expect(botTexts(await chat('how long does setup take?')).at(-1)).toBe('Setup takes about 2 hours 😊');
+
+    // "too costly" after the bargaining is over: lost because of the price, not "closed"
+    llm.script(say('No problem, thank you! Message us any time 🎈'));
+    const s5 = await chat('too costly for us, sorry');
+    const lost = await one(`SELECT status, lost_reason FROM leads WHERE conversation_id = $1`, [s5.conversation.id]);
+    expect(lost).toEqual({ status: 'lost', lost_reason: 'Price too high (customer said "too costly")' });
 
     const amounts = botTexts(s4).flatMap(extractAmounts);
     expect(amounts).toEqual(expect.arrayContaining([20000, 19000, 18000]));
     expect(amounts.every((v) => v >= 18000)).toBe(true);
     const events = await pool.query(`SELECT event_type FROM quote_events WHERE quote_id = $1 ORDER BY created_at, event_type`, [q.id]);
-    expect(events.rows.map((e) => e.event_type)).toEqual(expect.arrayContaining(['issued', 'counter_request', 'counter_offer', 'escalated']));
+    expect(events.rows.map((e) => e.event_type)).toEqual(expect.arrayContaining(['issued', 'counter_request', 'counter_offer']));
+  });
+
+  test('three asks even when the floor is not reached; "too expensive" before that is a discount request', async () => {
+    const { rows: [rule] } = await pool.query(`SELECT id, max_rounds FROM negotiation_rules WHERE tenant_id = $1 AND scope = 'global'`, [tenantId]);
+    await pool.query(`UPDATE negotiation_rules SET max_rounds = 3 WHERE id = $1`, [rule.id]);
+    try {
+      llm.script(call('get_pricing', { package_key: 'two_frames' }), say('It is ₹20,000 😊'));
+      await chat('price for 2 frames?');
+      const ask = (text) => {
+        llm.script(call('check_negotiation_limit', { requested_price: 12000 }), (b) => say(`I can do ${inr(toolResult(b, 'check_negotiation_limit').price)} 😊`));
+        return chat(text);
+      };
+      const prices = [];
+      for (const t of ['too expensive', 'still too expensive', 'last price?']) {
+        const s = await ask(t);
+        expect(s.lead.status).toBe('negotiating');                    // not lost: bargaining was not over yet
+        prices.push(Number(s.quotes[0].final_price));
+      }
+      // spread over the 3 asks: the lowest only at the last one
+      expect(prices).toEqual([19300, 18650, 18000]);
+      expect(toolResult(llm.requests.at(-1).body, 'check_negotiation_limit')).toMatchObject({ decision: 'final_offer', is_lowest: true });
+      const s4 = await ask('15000?');
+      expect(toolResult(llm.requests.at(-1).body, 'check_negotiation_limit').decision).toBe('no_more_discount');
+      expect(s4.quotes[0].final_price).toBe('18000.00');
+    } finally {
+      await pool.query(`UPDATE negotiation_rules SET max_rounds = $2 WHERE id = $1`, [rule.id, rule.max_rounds]);
+    }
+  });
+
+  test('a bargained enquiry whose date passes is lost for the price', async () => {
+    const { closeDueLeads } = require('../src/agent/leads');
+    llm.script(call('update_lead', { occasion: 'birthday', event_date: '2026-12-20' }), call('get_pricing', { package_key: 'two_frames' }), say('It is ₹20,000 😊'));
+    await chat('2 frames for 20 Dec birthday?');
+    llm.script(call('check_negotiation_limit', { requested_price: 15000 }), (b) => say(`I can do ${inr(toolResult(b, 'check_negotiation_limit').price)} 😊`));
+    const s = await chat('15000?');
+    expect(s.lead.status).toBe('negotiating');
+    expect(await closeDueLeads({ tenantId, today: '2026-12-21' })).toBeGreaterThanOrEqual(1);
+    const lost = await one(`SELECT status, lost_reason FROM leads WHERE conversation_id = $1`, [s.conversation.id]);
+    expect(lost).toEqual({ status: 'lost', lost_reason: 'Price too high (event date passed)' });
   });
 
   test('an offer within the limit is accepted', async () => {

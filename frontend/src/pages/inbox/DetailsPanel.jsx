@@ -80,7 +80,7 @@ export default function DetailsPanel({ id, onClose }) {
   );
 }
 
-const LEAD_LABEL = { new: 'New', qualifying: 'Qualifying', quoted: 'Quoted', negotiating: 'Negotiating', won: 'Booked', lost: 'Lost', stale: 'Gone quiet' };
+const LEAD_LABEL = { new: 'New', qualifying: 'Qualifying', quoted: 'Quoted', negotiating: 'Negotiating', won: 'Closed (won)', lost: 'Lost', stale: 'Gone quiet' };
 
 function EventDetails({ lead, bookings }) {
   const rows = lead ? [

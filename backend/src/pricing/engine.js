@@ -153,7 +153,10 @@ function negotiate({ full, floor, offer, currentAsk = null, roundsUsed = 0, rule
   if (!canConcede) return out('final_offer', ask, roundsUsed);
 
   // One step = concession_step_pct of the full price, in ₹50s; rounding up never undercuts the floor.
-  const step = Math.max(50, ceilTo((F * stepPct) / 100, 50));
+  // The gap to the floor is also spread over the rounds left, so the lowest price comes only at the
+  // last round, never straight away.
+  const even = ceilTo((ask - L) / (maxRounds - roundsUsed), 50);
+  const step = Math.max(50, Math.min(ceilTo((F * stepPct) / 100, 50), even));
   const nextAsk = Math.max(L, ceilTo(ask - step, 50));
   // The customer's offer already meets our next concession: take it.
   if (o >= nextAsk) return out('accept', o, roundsUsed + 1);

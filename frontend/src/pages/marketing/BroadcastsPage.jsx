@@ -21,7 +21,7 @@ const STATUS = {
   running: ['Sending', 'bg-accent text-accent-foreground'], paused: ['Paused', 'bg-accent text-accent-foreground'],
   completed: ['Done', 'bg-success/15 text-success'], cancelled: ['Cancelled', 'bg-muted text-muted-foreground'], failed: ['Failed', 'bg-destructive/10 text-destructive'],
 };
-const LEAD_STATUSES = [['new', 'New'], ['qualifying', 'Qualifying'], ['quoted', 'Quoted'], ['negotiating', 'Negotiating'], ['won', 'Booked'], ['lost', 'Lost'], ['stale', 'Gone quiet']];
+const LEAD_STATUSES = [['new', 'New'], ['qualifying', 'Qualifying'], ['quoted', 'Quoted'], ['negotiating', 'Negotiating'], ['won', 'Closed (won)'], ['lost', 'Lost'], ['stale', 'Gone quiet']];
 
 const useBroadcastAction = () => {
   const qc = useQueryClient();

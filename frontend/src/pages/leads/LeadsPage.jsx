@@ -18,11 +18,11 @@ import { cn } from '@/lib/utils';
 import { useBookingMutation, onBookingError, STATUS_META as BOOKING_STATUS, fmtDate } from '@/pages/bookings/useBookings';
 import TagsEditor from '@/components/TagsEditor';
 
-const TABS = [['open', 'Open'], ['won', 'Booked'], ['lost', 'Lost'], ['all', 'All']];
+const TABS = [['open', 'Open'], ['won', 'Closed (won)'], ['lost', 'Lost'], ['all', 'All']];
 const LEAD_STATUS = {
   new: ['New', 'bg-muted text-muted-foreground'], qualifying: ['Qualifying', 'bg-muted text-muted-foreground'],
   quoted: ['Quoted', 'bg-secondary text-secondary-foreground'], negotiating: ['Negotiating', 'bg-accent text-accent-foreground'],
-  won: ['Booked', 'bg-success/15 text-success'], lost: ['Lost', 'bg-destructive/10 text-destructive'], stale: ['Gone quiet', 'bg-muted text-muted-foreground'],
+  won: ['Closed (won)', 'bg-success/15 text-success'], lost: ['Lost', 'bg-destructive/10 text-destructive'], stale: ['Gone quiet', 'bg-muted text-muted-foreground'],
 };
 
 export default function LeadsPage() {

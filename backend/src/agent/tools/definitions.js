@@ -43,7 +43,6 @@ const TOOLS = {
       properties: {
         occasion: { type: 'string' }, theme: { type: 'string' }, package_key: { type: 'string' },
         budget_min: { type: 'number' }, budget_max: { type: 'number' }, style: { type: 'string' },
-        count: { type: 'integer', minimum: 1, maximum: 5 },
         date_not_fixed: DATE_NOT_FIXED,
       },
     },

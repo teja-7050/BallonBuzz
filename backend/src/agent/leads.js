@@ -104,8 +104,12 @@ async function markLost(tenantId, conversationId, reason) {
  * the event day itself still counts as open). Booked ones are already 'won'.
  */
 async function closeDueLeads({ tenantId = null, today = todayIST() } = {}) {
+  // Bargained but never agreed on a price: lost because of the price, not only the date.
   const { rows } = await query(
-    `UPDATE leads SET status = 'lost', lost_reason = 'Event date passed'
+    `UPDATE leads l SET status = 'lost', lost_reason = CASE WHEN EXISTS (
+         SELECT 1 FROM quote_events e WHERE e.conversation_id = l.conversation_id AND e.event_type = 'counter_request')
+       AND NOT EXISTS (SELECT 1 FROM quotes q WHERE q.conversation_id = l.conversation_id AND q.status = 'accepted')
+       THEN 'Price too high (event date passed)' ELSE 'Event date passed' END
       WHERE status = ANY($3::text[]) AND deleted_at IS NULL AND event_date < $2::date AND ($1::uuid IS NULL OR tenant_id = $1)
       RETURNING id, conversation_id`, [tenantId, today, OPEN_STATUSES]);
   const convs = rows.map((r) => r.conversation_id).filter(Boolean);
@@ -116,6 +120,26 @@ async function closeDueLeads({ tenantId = null, today = todayIST() } = {}) {
   }
   return rows.length;
 }
+
+// How many times the customer may ask for a lower price in one chat. After that the price stays
+// and the bot no longer discusses discounts (it still answers everything else).
+const NEGOTIATION_LIMIT = 3;
+
+/** Bargaining in this chat: how many asks so far, and whether it is over. */
+async function negotiationState(conversationId) {
+  const { rows: [r] } = await query(
+    `SELECT (SELECT count(*) FROM quote_events WHERE conversation_id = $1 AND event_type = 'counter_request')::int AS asks,
+            EXISTS (SELECT 1 FROM quotes WHERE conversation_id = $1 AND status IN ('negotiating','escalated')
+                       AND final_price <= floor_price) AS at_lowest`, [conversationId]);
+  return { asks: r.asks, atLowest: r.at_lowest, over: r.asks >= NEGOTIATION_LIMIT || r.at_lowest };
+}
+
+// After the bargaining is over, these mean the customer is leaving because of the price
+// (before that, "too expensive" is a discount request).
+const DEFAULT_PRICE_LOST_KEYWORDS = [
+  'too expensive', 'too costly', 'very costly', 'very expensive', 'out of budget', 'out of my budget', 'not in budget',
+  'not in my budget', 'over budget', 'beyond budget', 'beyond my budget', 'cant afford', 'cannot afford', 'can not afford',
+];
 
 // Phrases that close an enquiry (AI Agent → Behaviour; these are the defaults). "Do not message"
 // phrases also take the customer off broadcasts, and the bot stays quiet.
@@ -134,12 +158,14 @@ function rules(settings = {}) {
     requireEventDate: settings.require_event_date !== false,
     lostKeywords: Array.isArray(settings.lost_keywords) ? settings.lost_keywords : DEFAULT_LOST_KEYWORDS,
     doNotMessageKeywords: Array.isArray(settings.do_not_message_keywords) ? settings.do_not_message_keywords : DEFAULT_DO_NOT_MESSAGE_KEYWORDS,
+    priceLostKeywords: Array.isArray(settings.price_lost_keywords) ? settings.price_lost_keywords : DEFAULT_PRICE_LOST_KEYWORDS,
   };
 }
 
 /**
- * The customer's message closes the enquiry ("I am not interested anymore", "please don't message").
- * @returns {Promise<null|{kind:'not_interested'|'do_not_message', keyword:string}>}
+ * The customer's message closes the enquiry as lost ("I am not interested anymore", "please don't
+ * message", or "too costly" after the bargaining is over).
+ * @returns {Promise<null|{kind:'not_interested'|'do_not_message'|'price_too_high', keyword:string}>}
  */
 async function maybeKeywordLost(tenantId, conversationId, text) {
   if (!text) return null;
@@ -148,7 +174,12 @@ async function maybeKeywordLost(tenantId, conversationId, text) {
   const r = rules(cfg?.settings || {});
   const dnm = match(text, r.doNotMessageKeywords);
   const keyword = dnm || match(text, r.lostKeywords);
-  if (!keyword) return null;
+  if (!keyword) {
+    const price = match(text, r.priceLostKeywords);
+    if (!price || !(await negotiationState(conversationId)).over) return null;
+    await markLost(tenantId, conversationId, `Price too high (customer said "${price}")`);
+    return { kind: 'price_too_high', keyword: price };
+  }
   await markLost(tenantId, conversationId, `Customer said "${keyword}"`);
   if (dnm) {
     await query(
@@ -159,6 +190,6 @@ async function maybeKeywordLost(tenantId, conversationId, text) {
 }
 
 module.exports = {
-  getOrCreate, get, update, missingFields, markLost, closeDueLeads, maybeKeywordLost, rules, todayIST,
-  QUALIFY_FIELDS, DEFAULT_LOST_KEYWORDS, DEFAULT_DO_NOT_MESSAGE_KEYWORDS,
+  getOrCreate, get, update, missingFields, markLost, closeDueLeads, maybeKeywordLost, rules, todayIST, negotiationState,
+  QUALIFY_FIELDS, NEGOTIATION_LIMIT, DEFAULT_LOST_KEYWORDS, DEFAULT_DO_NOT_MESSAGE_KEYWORDS, DEFAULT_PRICE_LOST_KEYWORDS,
 };
