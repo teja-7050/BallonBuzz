@@ -2,9 +2,10 @@
 const { query, withTx } = require('../db/pool');
 const gallery = require('../gallery/gallery.service');
 
-// What the agent qualifies before quoting a final price, in the order it asks: the date comes
-// first. The guest count is not asked.
-const QUALIFY_FIELDS = ['event_date', 'occasion', 'theme', 'venue', 'budget'];
+// What the agent qualifies before quoting a final price, in the order it asks: the date and the
+// venue come first (asked together), so travel and availability are clear early. The guest count
+// is not asked.
+const QUALIFY_FIELDS = ['event_date', 'venue', 'occasion', 'theme', 'budget'];
 const OPEN_STATUSES = ['new', 'qualifying', 'quoted', 'negotiating', 'stale'];
 
 /** Today's date in India (YYYY-MM-DD). */

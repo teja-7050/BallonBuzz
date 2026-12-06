@@ -392,15 +392,22 @@ async function updateLead(a, ctx) {
 const ASK_DATE = 'The event date is not known yet: ask for it in this reply (the date comes first).';
 const NEED_DATE = 'Ask for the event date first: photos and prices come after it. Save it with update_lead. '
   + 'Only if the customer says the date is not fixed yet, call this again with date_not_fixed: true.';
+const ASK_VENUE = 'Where the event is is not known yet: in this reply also ask for the area or the location pin.';
+const hasVenue = (l) => !!(l?.venue_address || l?.venue_lat != null);
+
 function dateFirst(fn) {
   return async ({ date_not_fixed: notFixed, ...a }, ctx) => {
     const lead = await leads.get(ctx.conversationId);
     const required = ctx.cfg ? leads.rules(ctx.cfg.settings || {}).requireEventDate : false;
     if (required && !lead?.event_date && !notFixed) return { error: NEED_DATE };
     const result = await fn(a, ctx);
-    if (!result || result.error || lead?.event_date || notFixed) return result;
-    const after = await leads.get(ctx.conversationId);
-    return after?.event_date ? result : { ...result, ask_date: ASK_DATE };
+    if (!result || result.error) return result;
+    const after = (lead?.event_date || notFixed) && hasVenue(lead) ? lead : await leads.get(ctx.conversationId);
+    const hints = {};
+    if (!after?.event_date && !notFixed) hints.ask_date = ASK_DATE;
+    // The venue is asked early too (with the date), not after many messages.
+    if (!hasVenue(after)) hints.ask_venue = ASK_VENUE;
+    return Object.keys(hints).length ? { ...result, ...hints } : result;
   };
 }
 

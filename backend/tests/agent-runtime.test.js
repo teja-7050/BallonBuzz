@@ -87,7 +87,7 @@ describe('(a) qualifying the details', () => {
 
     const first = llm.requests[0].body;
     expect(first.messages[0].content).toMatch(/BalloonsBuzz WhatsApp assistant/);          // Phase 4 prompt file
-    expect(first.messages[1].content).toMatch(/Still missing: event_date, occasion, theme, venue, budget\. Ask for the event date first\./);
+    expect(first.messages[1].content).toMatch(/Still missing: event_date, venue, occasion, theme, budget\. Ask for the event date and the venue \(area or location pin\) first, together/);
     expect(first.messages[1].content).not.toMatch(/guest/);
     expect(first.tools.map((t) => t.function.name)).toEqual(expect.arrayContaining(['get_pricing', 'send_photos', 'update_lead', 'handover_to_human']));
     expect(first.tools.find((t) => t.function.name === 'update_lead').function.parameters.properties).not.toHaveProperty('guest_count');
@@ -120,6 +120,13 @@ describe('(a) qualifying the details', () => {
       await chat('ok it is 20 Dec');
       expect(toolResult(llm.requests[8].body, 'send_photos').sent).toHaveLength(1);
       expect(toolResult(llm.requests[8].body, 'send_photos')).not.toHaveProperty('ask_date');
+      // the date is known, the place is not: asked now, not after many messages
+      expect(toolResult(llm.requests[8].body, 'send_photos').ask_venue).toMatch(/area or the location pin/);
+      llm.script(call('update_lead', { venue_address: 'Kondapur' }), call('send_photos', { theme: 'zorbo', count: 1 }), say('One more 🎈'));
+      await chat('Kondapur');
+      // the next turn's context: date known, place still to ask
+      expect(llm.requests[9].body.messages[1].content).toMatch(/Ask where the event is \(area, or the location pin\) now, before photos and prices/);
+      expect(toolResult(llm.requests[11].body, 'send_photos')).not.toHaveProperty('ask_venue');
     } finally {
       await setRule(false);
     }

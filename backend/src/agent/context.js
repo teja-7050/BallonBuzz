@@ -132,6 +132,16 @@ async function allowedAmounts(conversationId) {
   return allowed;
 }
 
+/** The date and the venue are asked first, together when both are missing. */
+function firstAsk(missing) {
+  const date = missing.includes('event_date');
+  const venue = missing.includes('venue');
+  if (date && venue) return 'Ask for the event date and the venue (area or location pin) first, together in one message. ';
+  if (date) return 'Ask for the event date first. ';
+  if (venue) return 'Ask where the event is (area, or the location pin) now, before photos and prices. ';
+  return '';
+}
+
 async function contextBlock({ tenantId, conversationId, now = new Date() }) {
   const [convQ, lead, quotes, photos, pkgs, biz, snippets] = await Promise.all([
     query(`SELECT cv.id, ct.name, ct.phone FROM conversations cv JOIN contacts ct ON ct.id = cv.contact_id WHERE cv.id = $1`, [conversationId]),
@@ -175,7 +185,7 @@ async function contextBlock({ tenantId, conversationId, now = new Date() }) {
       `- budget: ${lead.budget_max != null ? range(lead.budget_min ?? lead.budget_max, lead.budget_max) : '?'}`,
     ].join('\n') : '- nothing yet',
     missing.length
-      ? `Still missing: ${missing.join(', ')}. ${missing[0] === 'event_date' ? 'Ask for the event date first. ' : ''}Ask for at most one or two at a time.`
+      ? `Still missing: ${missing.join(', ')}. ${firstAsk(missing)}Ask for at most one or two at a time.`
       : 'All details collected.',
     '',
     '### Quotes in this chat',
