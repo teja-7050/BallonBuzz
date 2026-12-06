@@ -36,6 +36,8 @@ const TOOLS = {
       occasion: str(60).optional(), theme: str(60).optional(), package_key: str(60).optional(),
       budget_min: money.optional(), budget_max: money.optional(), style: str(30).optional(),
       count: z.coerce.number().int().min(1).max(5).optional(),
+      for_whom: z.enum(['boy', 'girl', 'kid', 'adult']).optional(),
+      age: z.coerce.number().int().min(0).max(120).optional(),
       date_not_fixed: z.boolean().optional(),
     }),
     parameters: {
@@ -43,6 +45,8 @@ const TOOLS = {
       properties: {
         occasion: { type: 'string' }, theme: { type: 'string' }, package_key: { type: 'string' },
         budget_min: { type: 'number' }, budget_max: { type: 'number' }, style: { type: 'string' },
+        for_whom: { type: 'string', enum: ['boy', 'girl', 'kid', 'adult'], description: 'Who the celebration is for, when known (a baby boy = boy)' },
+        age: { type: 'integer', description: 'Age being celebrated, e.g. 1 for a first birthday' },
         date_not_fixed: DATE_NOT_FIXED,
       },
     },

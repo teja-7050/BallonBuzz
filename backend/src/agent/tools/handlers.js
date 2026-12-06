@@ -98,6 +98,31 @@ async function getPricing(a, ctx) {
 }
 
 // ── send_photos ─────────────────────────────────────────────────
+// Designs that don't suit who the event is for (PostgreSQL regexes over the title and theme).
+const GIRL_DESIGNS = 'barbie|princess|fairy|frozen|elsa|unicorn|mermaid|hello kitty|tangled|rapunzel|powerpuff|butterfly|moana|minnie|k-?pop|\\ygirl|\\ypink\\y|lady|ladies';
+const BOY_DESIGNS = 'spider|batman|avengers|superhero|hulk|iron ?man|captain america|\\ycars\\y|racing|transformers|football|cricket|roblox|boss baby|vehicles|construction|\\yboy';
+const GROWN_UP_DESIGNS = '\\y(1[3-9]|[2-9][0-9]|1[0-9]{2})(st|nd|rd|th)\\y|anniversary|wedding|retirement|bachelor|bride|groom|engagement|sweet ?(16|sixteen)|happy ?married|forever';
+const KID_DESIGNS = 'cocomelon|peppa|paw patrol|baby shark|masha|teddy|mickey|minnie|boss baby|cradle|welcome baby|\\ybaby\\y|\\y1st\\y|first birthday';
+
+/** Gallery photos to leave out for this person: the other gender's themes, grown-up milestones for kids. */
+async function unsuitable(ctx, a, lead) {
+  const notes = String(lead?.notes || '');
+  const forWhom = a.for_whom || (/\bfor:?\s*(a\s+)?(baby\s+)?boy\b/i.test(notes) ? 'boy' : /\bfor:?\s*(a\s+)?(baby\s+)?girl\b/i.test(notes) ? 'girl' : null);
+  const kid = forWhom === 'boy' || forWhom === 'girl' || forWhom === 'kid' || (a.age != null && a.age < 13);
+  const adult = forWhom === 'adult' || (a.age != null && a.age >= 18);
+  const pats = [];
+  if (forWhom === 'boy') pats.push(GIRL_DESIGNS);
+  if (forWhom === 'girl') pats.push(BOY_DESIGNS);
+  if (kid) pats.push(GROWN_UP_DESIGNS);
+  if (adult) pats.push(KID_DESIGNS);
+  if (!pats.length) return [];
+  const { rows } = await query(
+    `SELECT i.id FROM gallery_items i LEFT JOIN themes t ON t.id = i.theme_id
+      WHERE i.tenant_id = $1 AND (coalesce(i.title, '') || ' ' || coalesce(i.source_path, '') || ' ' || coalesce(t.name, '')) ~* $2`,
+    [ctx.tenantId, pats.map((p) => `(${p})`).join('|')]);
+  return rows.map((r) => r.id);
+}
+
 async function sendPhotos(a, ctx) {
   const cfg = ctx.toolConfig.send_photos || {};
   const lead = await leads.get(ctx.conversationId);
@@ -118,7 +143,7 @@ async function sendPhotos(a, ctx) {
     packageRef: packageRef || (lead?.package_id && !theme ? lead.package_id : undefined),
     budgetMin: a.budget_min ?? (lead?.budget_min != null ? Number(lead.budget_min) : null),
     budgetMax: a.budget_max ?? (lead?.budget_max != null ? Number(lead.budget_max) : null),
-    style: a.style, excludeItemIds: sent.map((s) => s.gallery_item_id), limit,
+    style: a.style, excludeItemIds: [...sent.map((s) => s.gallery_item_id), ...(await unsuitable(ctx, a, lead))], limit,
     upsellPct: cfg.budget_upsell_pct ?? 15, spread: cfg.spread_across_packages ?? true,
   });
   for (const it of r.items) {

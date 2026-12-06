@@ -185,7 +185,8 @@ async function contextBlock({ tenantId, conversationId, now = new Date() }) {
       `- budget: ${lead.budget_max != null ? range(lead.budget_min ?? lead.budget_max, lead.budget_max) : '?'}`,
     ].join('\n') : '- nothing yet',
     missing.length
-      ? `Still missing: ${missing.join(', ')}. ${firstAsk(missing)}Ask for at most one or two at a time.`
+      ? `Not saved yet: ${missing.join(', ')}. First read the whole chat above, older messages too: anything the customer already said, `
+        + `save now with update_lead and do not ask again. ${firstAsk(missing)}Ask only for what is really unknown, at most one or two at a time.`
       : 'All details collected.',
     '',
     '### Quotes in this chat',

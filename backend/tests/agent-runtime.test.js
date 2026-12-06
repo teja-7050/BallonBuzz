@@ -53,6 +53,8 @@ beforeAll(async () => {
     ['2 frames decor/zorbo/Zorbo Jungle (10k-11k).jpeg', 'd3'],
     ['single frame/zorbo/Zorbo Single (10k-12k).jpg', 'd4'],
     ['2 frames decor/zorbo/WhatsApp Image 2026-09-01 at 1.00.00 PM.jpeg', 'd5'],
+    ['big frame/zorbo/Zorbo Fairy Princess (10k-11k).jpeg', 'd6'],
+    ['big frame/zorbo/Zorbo 50th Birthday (10k-11k).jpeg', 'd7'],
   ];
   const entries = await Promise.all(files.map(async ([p, seed]) => ({ path: p, read: async () => image(`agent-${seed}`) })));
   await runImport({ tenantId, source: { name: 'upload', list: async () => entries } });
@@ -87,7 +89,8 @@ describe('(a) qualifying the details', () => {
 
     const first = llm.requests[0].body;
     expect(first.messages[0].content).toMatch(/BalloonsBuzz WhatsApp assistant/);          // Phase 4 prompt file
-    expect(first.messages[1].content).toMatch(/Still missing: event_date, venue, occasion, theme, budget\. Ask for the event date and the venue \(area or location pin\) first, together/);
+    expect(first.messages[1].content).toMatch(/Not saved yet: event_date, venue, occasion, theme, budget\. First read the whole chat above, older messages too/);
+    expect(first.messages[1].content).toMatch(/Ask for the event date and the venue \(area or location pin\) first, together/);
     expect(first.messages[1].content).not.toMatch(/guest/);
     expect(first.tools.map((t) => t.function.name)).toEqual(expect.arrayContaining(['get_pricing', 'send_photos', 'update_lead', 'handover_to_human']));
     expect(first.tools.find((t) => t.function.name === 'update_lead').function.parameters.properties).not.toHaveProperty('guest_count');
@@ -229,6 +232,20 @@ describe('(b) photos', () => {
     expect(photos.some((p) => /WhatsApp Image/.test(p.body || ''))).toBe(false);   // generic names are never sent
     // the model is told what was already sent
     expect(llm.requests[2].body.messages[1].content).toMatch(/Photos already sent[\s\S]*photo_id/);
+  });
+
+  test('a baby boy’s first birthday gets no girls’ or grown-up designs', async () => {
+    llm.script(call('send_photos', { theme: 'zorbo', for_whom: 'boy', age: 1 }), say('Here are some designs for your reference.'));
+    const s = await chat('1st birthday for my baby boy, show zorbo designs');
+    const titles = s.messages.filter((m) => m.message_type === 'image').map((m) => m.body);
+    expect(titles.length).toBeGreaterThan(0);
+    expect(titles.join(' ')).not.toMatch(/Fairy|50th/);
+
+    await owner.post('/api/agent/sandbox/reset', {});
+    llm.reset();
+    llm.script(call('send_photos', { theme: 'zorbo' }), say('Here are some designs for your reference.'));
+    const all = await chat('zorbo designs');
+    expect(all.messages.filter((m) => m.message_type === 'image').map((m) => m.body).join(' ')).toMatch(/Fairy|50th/);
   });
 
   test('photo prices from captions may be repeated by the bot', async () => {
