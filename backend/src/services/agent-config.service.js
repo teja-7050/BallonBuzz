@@ -53,6 +53,7 @@ const patchSchema = z.object({
     lost_keywords: z.array(z.string().trim().toLowerCase().min(2).max(60)).max(60).optional(),
     do_not_message_keywords: z.array(z.string().trim().toLowerCase().min(2).max(60)).max(60).optional(),
     estimate_min_margin_pct: z.number().min(0).max(300).optional(),
+    phone_reply_cooldown_min: z.number().int().min(0).max(1440).optional(),
   }).passthrough().optional(),
 }).strict();
 

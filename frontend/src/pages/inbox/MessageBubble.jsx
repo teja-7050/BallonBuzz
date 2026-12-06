@@ -1,6 +1,7 @@
 import { format } from 'date-fns';
+import { useQuery } from '@tanstack/react-query';
 import { Check, Checks, Clock, WarningCircle, Robot, MapPin, FileText, ArrowBendUpLeft, NotePencil } from '@phosphor-icons/react';
-import { apiUrl } from '@/lib/api';
+import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
 function Ticks({ status, error }) {
@@ -14,25 +15,42 @@ function Ticks({ status, error }) {
   return null;
 }
 
+// Customer media comes from our API with the login cookie. A plain <img src> can't renew an
+// expired session (it lasts minutes), so the file is fetched like any API call and shown from memory.
+function useMediaSrc(id) {
+  return useQuery({
+    queryKey: ['media', id],
+    queryFn: async () => URL.createObjectURL((await api.get(`/media/${id}`, { responseType: 'blob', timeout: 60_000 })).data),
+    staleTime: Infinity, gcTime: 30 * 60_000, retry: 1,
+  });
+}
+
+function Photo({ src, alt }) {
+  return (
+    <a href={src} target="_blank" rel="noreferrer">
+      <img src={src} alt={alt} loading="lazy" className="max-h-72 w-full rounded-lg bg-muted object-cover" />
+    </a>
+  );
+}
+
 function Media({ m }) {
-  const src = apiUrl(`/media/${m.media_id}`);
-  if (m.message_type === 'image' || m.message_type === 'sticker') {
-    return (
-      <a href={src} target="_blank" rel="noreferrer">
-        <img src={src} alt={m.body || 'Photo from customer'} loading="lazy" className="max-h-72 w-full rounded-lg bg-muted object-cover" />
-      </a>
-    );
-  }
+  const { data: src, isError } = useMediaSrc(m.media_id);
+  if (isError) return <p className="italic opacity-70">Couldn’t load this file. It may have expired on WhatsApp.</p>;
+  if (!src) return <div className="h-40 w-56 max-w-full animate-pulse rounded-lg bg-muted" aria-label="Loading" />;
+  if (m.message_type === 'image' || m.message_type === 'sticker') return <Photo src={src} alt={m.body || 'Photo'} />;
   if (m.message_type === 'video') return <video src={src} controls preload="metadata" className="max-h-72 w-full rounded-lg bg-black" />;
   if (m.message_type === 'audio') return <audio src={src} controls preload="none" className="w-60 max-w-full" />;
   return (
-    <a href={src} target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-lg bg-background/60 px-3 py-2 text-sm font-bold underline-offset-2 hover:underline">
+    <a href={src} download={m.media_filename || 'file'} className="flex items-center gap-2 rounded-lg bg-background/60 px-3 py-2 text-sm font-bold underline-offset-2 hover:underline">
       <FileText size={18} /> {m.media_filename || 'Document'}
     </a>
   );
 }
 
 function Content({ m }) {
+  if (m.gallery_item_id && (m.gallery_thumb_url || m.gallery_url)) {
+    return <div className="space-y-1.5"><Photo src={m.gallery_url || m.gallery_thumb_url} alt={m.body || 'Design photo'} />{m.body && <p className="whitespace-pre-wrap break-words">{m.body}</p>}</div>;
+  }
   if (m.media_id) {
     return <div className="space-y-1.5"><Media m={m} />{m.body && <p className="whitespace-pre-wrap break-words">{m.body}</p>}</div>;
   }

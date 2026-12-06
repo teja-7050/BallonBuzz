@@ -300,6 +300,11 @@ function EnquiryRules({ settings, onChange }) {
             <Input id="estimate_min_margin_pct" type="number" min={0} max={300} className="max-w-24" value={settings.estimate_min_margin_pct ?? 25}
               onChange={(e) => put('estimate_min_margin_pct')(e.target.value === '' ? 0 : Number(e.target.value))} /><span className="text-sm">%</span></div>
         </Field>
+        <Field id="phone_reply_cooldown_min" label="Bot pause after a reply from the phone" hint="When the team answers from the WhatsApp Business app, the bot stays quiet in that chat this long. Each new phone message restarts it. 0 = until someone hands the chat back.">
+          <div className="flex items-center gap-2">
+            <Input id="phone_reply_cooldown_min" type="number" min={0} max={1440} className="max-w-24" value={settings.phone_reply_cooldown_min ?? 30}
+              onChange={(e) => put('phone_reply_cooldown_min')(e.target.value === '' ? 0 : Math.max(0, Math.min(1440, Math.round(Number(e.target.value)))))} /><span className="text-sm">minutes</span></div>
+        </Field>
         <Field id="do_not_message_keywords" label="“Don’t message me” phrases" hint="Marks the enquiry lost, takes them off broadcasts, and the bot stays quiet.">
           <ChipsInput id="do_not_message_keywords" value={settings.do_not_message_keywords || []} onChange={put('do_not_message_keywords')} placeholder="e.g. please don't message" />
         </Field>

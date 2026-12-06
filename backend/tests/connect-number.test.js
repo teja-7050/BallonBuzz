@@ -197,6 +197,59 @@ describe('coexistence webhooks', () => {
     expect(handover.actor_type).toBe('system');
   });
 
+  test('after a phone reply the bot pauses 30 minutes (each phone message restarts it), then takes over again; adjustable', async () => {
+    const PH = '919811100009';
+    const minsLeft = async () => (new Date((await conv(PH)).bot_resume_at) - Date.now()) / 60_000;
+    const echo = (id, at) => change('smb_message_echoes', { message_echoes: [{ from: '919392534625', to: PH, id, timestamp: at, type: 'text', text: { body: 'ok' } }] });
+    await postWebhook(inboundText('wamid.CD1', 'Hi', PH));
+    await postWebhook(echo('wamid.CDE1', ts()));
+    await drain();
+    expect((await conv(PH)).handling_mode).toBe('human');
+    expect(await minsLeft()).toBeGreaterThan(29);
+    expect(await minsLeft()).toBeLessThanOrEqual(30.1);
+    const job = await one(`SELECT run_at FROM jobs WHERE name = 'auto_resume' AND payload->>'conversation_id' = $1 ORDER BY run_at DESC LIMIT 1`, [(await conv(PH)).id]);
+    expect(new Date(job.run_at).getTime()).toBe(new Date((await conv(PH)).bot_resume_at).getTime());
+
+    // a manual takeover is not cut short; a running cooldown restarts with the next phone message
+    await pool.query(`UPDATE conversations SET bot_resume_at = now() + interval '5 minutes' WHERE id = $1`, [(await conv(PH)).id]);
+    await postWebhook(echo('wamid.CDE2', ts()));
+    await drain();
+    expect(await minsLeft()).toBeGreaterThan(29);
+
+    // the timer runs out: the bot is back
+    const { autoResumeJob } = require('../src/conversations/handover.service');
+    await pool.query(`UPDATE conversations SET bot_resume_at = now() - interval '1 second' WHERE id = $1`, [(await conv(PH)).id]);
+    await autoResumeJob({ conversation_id: (await conv(PH)).id });
+    expect((await conv(PH)).handling_mode).toBe('bot');
+
+    // an old echo arriving late changes nothing
+    await postWebhook(echo('wamid.CDE3', String(Math.floor(Date.now() / 1000) - 3600)));
+    await drain();
+    expect((await conv(PH)).handling_mode).toBe('bot');
+
+    // set in AI Agent → Behaviour: 10 minutes, or 0 = until someone hands it back
+    const { settings } = await one(`SELECT settings FROM ai_agent_config LIMIT 1`);
+    const saveCooldown = async (min) => {
+      const { version } = (await owner.get('/api/agent/config')).body.config;
+      return owner.patch('/api/agent/config', { version, settings: { ...settings, phone_reply_cooldown_min: min } });
+    };
+    try {
+      expect((await saveCooldown(10)).status).toBe(200);
+      await postWebhook(echo('wamid.CDE4', ts()));
+      await drain();
+      expect(await minsLeft()).toBeGreaterThan(9);
+      expect(await minsLeft()).toBeLessThanOrEqual(10.1);
+      await pool.query(`UPDATE conversations SET handling_mode = 'bot', bot_resume_at = NULL WHERE id = $1`, [(await conv(PH)).id]);
+      expect((await saveCooldown(0)).status).toBe(200);
+      await postWebhook(echo('wamid.CDE5', ts()));
+      await drain();
+      expect(await conv(PH)).toMatchObject({ handling_mode: 'human', bot_resume_at: null });
+      expect((await saveCooldown(-5)).status).toBe(400);
+    } finally {
+      await pool.query(`UPDATE ai_agent_config SET settings = $1`, [settings]);
+    }
+  });
+
   test('address book: fills blank names, keeps strangers out of broadcasts until they write', async () => {
     await pool.query(`UPDATE contacts SET name = 'Staff edited' WHERE phone = $1`, [CUST]);
     await postWebhook(change('smb_app_state_sync', { state_sync: [

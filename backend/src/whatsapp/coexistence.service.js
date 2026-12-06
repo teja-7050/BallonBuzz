@@ -7,6 +7,7 @@ const { normalizePhone } = require('../lib/phone');
 const logger = require('../lib/logger');
 const bus = require('../realtime/bus');
 const { switchMode } = require('../conversations/handover.service');
+const { enqueue } = require('../queue/jobs');
 const { normalizeInbound, previewOf } = require('./parse');
 
 const at = (ts) => {
@@ -34,7 +35,37 @@ async function insertMedia(c, tenantId, media) {
   return md.id;
 }
 
-/** The team replied from the phone: show it in the inbox and keep the bot quiet in this chat. */
+// After the team replies from the phone the bot stays quiet in that chat for this long (AI Agent →
+// Behaviour; 0 = until someone hands it back). Every new phone message restarts the timer.
+const DEFAULT_PHONE_COOLDOWN_MIN = 30;
+
+async function phoneCooldownMin(c, tenantId) {
+  const { rows: [r] } = await c.query(`SELECT settings->'phone_reply_cooldown_min' AS v FROM ai_agent_config WHERE tenant_id = $1`, [tenantId]);
+  const v = Number(r?.v);
+  return r?.v != null && Number.isFinite(v) && v >= 0 ? v : DEFAULT_PHONE_COOLDOWN_MIN;
+}
+
+/** The bot steps aside for the cooldown; a running cooldown is pushed back, a manual takeover is left alone. */
+async function pauseForPhoneReply(c, route, conversationId, sentAt) {
+  const minutes = await phoneCooldownMin(c, route.tenantId);
+  const resumeAt = minutes > 0 ? new Date(Math.min(sentAt.getTime(), Date.now()) + minutes * 60_000) : null;
+  if (resumeAt && resumeAt <= new Date()) return;   // an old echo arriving late: nothing to pause
+  const { rows: [cv] } = await c.query(`SELECT handling_mode, bot_resume_at FROM conversations WHERE id = $1`, [conversationId]);
+  if (cv.handling_mode === 'bot') {
+    await switchMode(c, { tenantId: route.tenantId, conversationId, to: 'human', trigger: 'agent_reply',
+      reason: 'Replied from the WhatsApp Business app', metadata: { via: 'whatsapp_app', cooldown_min: minutes }, resumeAt: resumeAt || undefined });
+    return;
+  }
+  // Already quiet because of an earlier phone reply: restart the timer from this message.
+  if (resumeAt && cv.bot_resume_at && new Date(cv.bot_resume_at) < resumeAt) {
+    await c.query(`UPDATE conversations SET bot_resume_at = $2 WHERE id = $1`, [conversationId, resumeAt]);
+    await enqueue({ tenantId: route.tenantId, name: 'auto_resume', payload: { conversation_id: conversationId }, runAt: resumeAt,
+      uniqueKey: `auto_resume:${conversationId}:${resumeAt.getTime()}` }, c);
+    await bus.publish({ tenantId: route.tenantId, type: 'conversation.updated', conversation_id: conversationId }, c);
+  }
+}
+
+/** The team replied from the phone: show it in the inbox and keep the bot quiet in this chat for a while. */
 async function handleEcho(ev, route) {
   const m = ev.payload.echo;
   if (['revoke', 'edit'].includes(m.type)) return 'ignored';
@@ -60,8 +91,7 @@ async function handleEcho(ev, route) {
                 last_message_preview = CASE WHEN last_message_at IS NULL OR $2 >= last_message_at THEN $3 ELSE last_message_preview END,
                 last_message_direction = CASE WHEN last_message_at IS NULL OR $2 >= last_message_at THEN 'outbound' ELSE last_message_direction END
           WHERE id = $1`, [conversationId, sentAt, previewOf(n)]);
-      await switchMode(c, { tenantId: route.tenantId, conversationId, to: 'human', trigger: 'agent_reply',
-        reason: 'Replied from the WhatsApp Business app', metadata: { via: 'whatsapp_app' } });
+      await pauseForPhoneReply(c, route, conversationId, sentAt);
     }
     await bus.publish({ tenantId: route.tenantId, type: 'message.new', conversation_id: conversationId, message_id: msg.id }, c);
   });
@@ -187,4 +217,4 @@ async function clearAddressBookMark(c, contactId) {
       WHERE id = $1 AND source_metadata ? 'address_book'`, [contactId]);
 }
 
-module.exports = { handleEcho, handleContactsSync, handleHistory, clearAddressBookMark };
+module.exports = { handleEcho, handleContactsSync, handleHistory, clearAddressBookMark, DEFAULT_PHONE_COOLDOWN_MIN };

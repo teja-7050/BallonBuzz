@@ -101,12 +101,14 @@ async function messages(tenantId, conversationId, { before, limit = 50 } = {}) {
   const { rows } = await query(
     `SELECT m.id, m.direction, m.sender_type, u.full_name AS sender_name, m.message_type, m.body, m.payload,
             m.media_id, md.mime_type AS media_mime_type, md.original_filename AS media_filename,
-            m.gallery_item_id, m.wa_message_id, m.status, m.error_code, m.error_message, m.is_internal_note,
+            m.gallery_item_id, ga.public_url AS gallery_url, COALESCE(ga.thumb_url, ga.public_url) AS gallery_thumb_url, m.wa_message_id, m.status, m.error_code, m.error_message, m.is_internal_note,
             m.reply_to_message_id, r.body AS reply_to_body, r.direction AS reply_to_direction, r.message_type AS reply_to_type,
             m.sent_at, m.delivered_at, m.read_at, m.created_at
        FROM messages m
        LEFT JOIN users u ON u.id = m.sender_user_id
        LEFT JOIN media md ON md.id = m.media_id
+       LEFT JOIN gallery_items gi ON gi.id = m.gallery_item_id
+       LEFT JOIN gallery_assets ga ON ga.id = gi.asset_id
        LEFT JOIN messages r ON r.id = m.reply_to_message_id
       WHERE m.conversation_id = $1 AND m.tenant_id = $2 ${cond}
       ORDER BY m.created_at DESC LIMIT $${params.length}`, params);
