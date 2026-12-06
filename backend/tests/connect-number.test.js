@@ -228,7 +228,7 @@ describe('coexistence webhooks', () => {
     expect((await conv(PH)).handling_mode).toBe('bot');
 
     // set in AI Agent → Behaviour: 10 minutes, or 0 = until someone hands it back
-    const { settings } = await one(`SELECT settings FROM ai_agent_config LIMIT 1`);
+    const { settings, version: startVersion } = await one(`SELECT settings, version FROM ai_agent_config LIMIT 1`);
     const saveCooldown = async (min) => {
       const { version } = (await owner.get('/api/agent/config')).body.config;
       return owner.patch('/api/agent/config', { version, settings: { ...settings, phone_reply_cooldown_min: min } });
@@ -246,7 +246,9 @@ describe('coexistence webhooks', () => {
       expect(await conv(PH)).toMatchObject({ handling_mode: 'human', bot_resume_at: null });
       expect((await saveCooldown(-5)).status).toBe(400);
     } finally {
-      await pool.query(`UPDATE ai_agent_config SET settings = $1`, [settings]);
+      // leave no extra versions behind: another suite counts them
+      await pool.query(`DELETE FROM ai_agent_config_versions WHERE version > $1`, [startVersion]);
+      await pool.query(`UPDATE ai_agent_config SET settings = $1, version = $2`, [settings, startVersion]);
     }
   });
 
