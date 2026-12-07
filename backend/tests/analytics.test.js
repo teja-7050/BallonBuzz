@@ -225,4 +225,19 @@ describe('API', () => {
     expect(o.upcoming).toEqual([]); // fixture events are in March, far from today
     expect(o.counts.open_leads).toBe(2); // L2 (quoted) + the 'new' lead; sandbox excluded
   });
+
+  test("the dashboard shows this month's AI spend, and each chat shows its own", async () => {
+    const { rows: [cv] } = await pool.query(`SELECT id FROM conversations WHERE tenant_id = $1 AND NOT is_sandbox ORDER BY created_at LIMIT 1`, [T]);
+    const before = (await analytics.overview(T)).month.ai;
+    await pool.query(`INSERT INTO ai_runs (tenant_id, conversation_id, provider, model, cost_inr, outcome, input_tokens, output_tokens)
+                      VALUES ($1,$2,'deepseek','m',2.5,'replied',300,20)`, [T, cv.id]);
+    const after = (await analytics.overview(T)).month.ai;
+    expect(after.cost).toBeCloseTo(before.cost + 2.5, 2);
+    expect(after.tokens).toBe(before.tokens + 320);
+    expect(after.runs).toBe(before.runs + 1);
+    const conv = await require('../src/conversations/conversations.service').get(T, cv.id);
+    expect(conv.ai.month_cost).toBeCloseTo(2.5, 2);
+    expect(conv.ai.cost).toBeGreaterThanOrEqual(2.5);
+    expect(conv.ai.runs).toBeGreaterThanOrEqual(1);
+  });
 });

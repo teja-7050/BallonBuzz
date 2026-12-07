@@ -15,6 +15,8 @@ const TRIGGER_LABEL = {
   agent_reply: 'Agent replied', system: 'System',
 };
 
+const paise = (v) => `₹${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
 export default function DetailsPanel({ id, onClose }) {
   const { can } = useAuth();
   const { data: conv } = useConversation(id);
@@ -54,6 +56,15 @@ export default function DetailsPanel({ id, onClose }) {
           <dt className="text-xs font-bold text-muted-foreground">Customer since</dt>
           <dd>{format(new Date(conv.contact_since), 'd MMM yyyy')} · via {conv.contact_source}</dd>
         </div>
+        {conv.ai && (
+          <div>
+            <dt className="text-xs font-bold text-muted-foreground">AI spend on this chat</dt>
+            <dd>{conv.ai.runs ? <>
+              <b>{paise(conv.ai.cost)}</b> · {conv.ai.runs} AI {conv.ai.runs === 1 ? 'reply' : 'replies'}
+              <span className="block text-xs text-muted-foreground">{paise(conv.ai.month_cost)} this month · {conv.ai.tokens.toLocaleString('en-IN')} tokens</span>
+            </> : 'None yet'}</dd>
+          </div>
+        )}
       </dl>
 
       <section className="mt-4">

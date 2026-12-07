@@ -98,7 +98,29 @@ async function chat(cfg, messages, tools, { timeoutMs = 60_000, attempts = 2 } =
   throw lastErr || new LlmError('LLM call failed');
 }
 
-/** Cost of one call in INR, from the per-1M-token prices in the agent config. */
+// DeepSeek list prices in USD per 1M tokens (api-docs.deepseek.com/quick_start/pricing, checked 2026-12-07).
+// Peak hours are 01:00-04:00 and 06:00-10:00 UTC on weekdays; every other hour costs half.
+// (Chinese public holidays are off-peak too; they are not tracked here, so those days count at peak.)
+const DEEPSEEK_PRICES = {
+  flash: { input: 0.3, cached_input: 0.006, output: 1.2 },
+  pro: { input: 1.32, cached_input: 0.044, output: 3.96 },
+};
+
+function deepseekPeak(at) {
+  const day = at.getUTCDay(); const h = at.getUTCHours();
+  return day >= 1 && day <= 5 && ((h >= 1 && h < 4) || (h >= 6 && h < 10));
+}
+
+/** Per-1M prices for a call: DeepSeek's own price list for its models, else the prices set on the AI Agent page. */
+function pricingFor(cfg, model, at = new Date()) {
+  const m = String(model || cfg?.model || '').toLowerCase();
+  const base = m.includes('deepseek') ? (m.includes('pro') ? DEEPSEEK_PRICES.pro : m.includes('flash') ? DEEPSEEK_PRICES.flash : null) : null;
+  if (!base) return cfg?.pricing_per_1m;
+  const f = deepseekPeak(at) ? 1 : 0.5;
+  return { currency: 'USD', input: base.input * f, cached_input: base.cached_input * f, output: base.output * f };
+}
+
+/** Cost of one call in INR, from per-1M-token prices. */
 function costInr(usage, pricing = {}, usdInr = 84) {
   if (!pricing || !pricing.input) return 0;
   const fresh = Math.max(0, usage.input - usage.cached);
@@ -106,4 +128,4 @@ function costInr(usage, pricing = {}, usdInr = 84) {
   return pricing.currency === 'USD' ? amount * usdInr : amount;
 }
 
-module.exports = { chat, costInr, LlmError, DEFAULT_BASE_URL, resolveEndpoint, callOnce };
+module.exports = { chat, costInr, pricingFor, deepseekPeak, DEEPSEEK_PRICES, LlmError, DEFAULT_BASE_URL, resolveEndpoint, callOnce };

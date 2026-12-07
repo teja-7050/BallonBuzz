@@ -80,7 +80,7 @@ async function get(tenantId, id) {
        FROM handover_events h LEFT JOIN users u ON u.id = h.actor_user_id
       WHERE h.conversation_id = $1 ORDER BY h.created_at DESC LIMIT 20`, [id]);
   // What we know about the event (the open lead, or the latest one) and this customer's bookings.
-  const [{ rows: [lead] }, { rows: bookings }] = await Promise.all([
+  const [{ rows: [lead] }, { rows: bookings }, { rows: [ai] }] = await Promise.all([
     query(`SELECT l.id, l.status, l.event_date, l.event_time, l.venue_address, l.distance_km, l.distance_charge, l.guest_count,
                   l.budget_min, l.budget_max, l.theme_text, o.name AS occasion_name, t.name AS theme_name, p.name AS package_name,
                   (SELECT q.id FROM quotes q WHERE q.lead_id = l.id AND q.status IN ('issued','negotiating','accepted') ORDER BY q.created_at DESC LIMIT 1) AS latest_quote_id,
@@ -89,8 +89,14 @@ async function get(tenantId, id) {
             WHERE l.conversation_id = $1 AND l.deleted_at IS NULL ORDER BY (l.status NOT IN ('won','lost')) DESC, l.created_at DESC LIMIT 1`, [id]),
     query(`SELECT id, booking_code, status, event_date, agreed_price, advance_status FROM bookings
             WHERE contact_id = $1 AND deleted_at IS NULL ORDER BY event_date DESC LIMIT 5`, [rows[0].contact_id]),
+    // What the AI has cost on this chat: all time, and this month.
+    query(`SELECT count(*)::int AS runs, coalesce(sum(cost_inr), 0)::float AS cost,
+                  coalesce(sum(input_tokens + output_tokens), 0)::bigint AS tokens,
+                  coalesce(sum(cost_inr) FILTER (WHERE created_at >= date_trunc('month', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'), 0)::float AS month_cost
+             FROM ai_runs WHERE conversation_id = $1`, [id]),
   ]);
-  return { ...rows[0], handover_history: history, lead: lead || null, bookings };
+  return { ...rows[0], handover_history: history, lead: lead || null, bookings,
+    ai: { runs: ai.runs, cost: Math.round(ai.cost * 100) / 100, month_cost: Math.round(ai.month_cost * 100) / 100, tokens: Number(ai.tokens) } };
 }
 
 async function messages(tenantId, conversationId, { before, limit = 50 } = {}) {

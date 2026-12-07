@@ -4,8 +4,8 @@ import { api, errorMessage } from '@/lib/api';
 
 const KEY = ['agent-config'];
 
-export function useAgentConfig() {
-  return useQuery({ queryKey: KEY, queryFn: async () => (await api.get('/agent/config')).data.config });
+export function useAgentConfig({ enabled = true } = {}) {
+  return useQuery({ queryKey: KEY, enabled, queryFn: async () => (await api.get('/agent/config')).data.config });
 }
 
 export function useVersions(enabled = true) {

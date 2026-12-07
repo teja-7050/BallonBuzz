@@ -197,6 +197,7 @@ async function estimateFromPhoto(a, ctx) {
   }
   const img = await photoBytes(m);
   const seen = await vision.readPhoto(ctx.cfg, img.buffer, img.mime);
+  ctx.addUsage?.(seen.usage);
   if (!seen.features.is_decoration || !Object.keys(seen.features.counts).length) {
     return { not_a_decoration: true, instruction: 'This photo does not look like a balloon decoration. Ask what they would like, or offer to show our designs.' };
   }

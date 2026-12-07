@@ -125,15 +125,17 @@ async function runTurn({ tenantId, conversationId, triggerMessageId = null, sand
     `INSERT INTO ai_runs (tenant_id, conversation_id, trigger_message_id, ai_agent_config_version, provider, model)
      VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`, [tenantId, conversationId, triggerMessageId, cfg.version, cfg.provider, cfg.model]);
 
+  const usage = { input: 0, cached: 0, output: 0 };
   const ctx = {
     tenantId, conversationId, runId: run.id, sandbox, cfg,
+    // Tools that call the model themselves (reading a customer's photo) add their tokens to this run.
+    addUsage: (u) => { usage.input += u?.input || 0; usage.cached += u?.cached || 0; usage.output += u?.output || 0; },
     toolConfig: Object.fromEntries(tools.map((t) => [t.name, t.config])),
     enabledTools: new Set(tools.filter((t) => t.is_enabled).map((t) => t.name)),
     allowed: await ctxBuilder.allowedAmounts(conversationId),
     handover: null,
     nextDelay: delays(cfg, sandbox, started),
   };
-  const usage = { input: 0, cached: 0, output: 0 };
   let iterations = 0; let outcome = 'replied'; let blockedReason = null; let errorMessage = null; let sentCount = 0; let modelUsed = cfg.model;
 
   try {
@@ -244,7 +246,7 @@ async function runTurn({ tenantId, conversationId, triggerMessageId = null, sand
               output_tokens = $8, cost_inr = $9, latency_ms = $10, iterations = $11, finished_at = now()
         WHERE id = $1`,
       [run.id, outcome, blockedReason, errorMessage, modelUsed, usage.input, usage.cached, usage.output,
-        provider.costInr(usage, cfg.pricing_per_1m, Number(settings.usd_inr) || 84).toFixed(4), Date.now() - started, iterations]);
+        provider.costInr(usage, provider.pricingFor(cfg, modelUsed, new Date(started)), Number(settings.usd_inr) || 84).toFixed(4), Date.now() - started, iterations]);
   }
 }
 

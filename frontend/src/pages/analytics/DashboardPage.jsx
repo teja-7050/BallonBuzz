@@ -7,6 +7,7 @@ import { api, errorMessage } from '@/lib/api';
 import { useAuth } from '@/hooks/useAuth';
 import { cn } from '@/lib/utils';
 import { rupees, percent, count, duration } from './charts';
+import BotSwitch from '@/components/BotSwitch';
 
 export function useDashboard() {
   return useQuery({ queryKey: ['dashboard'], queryFn: async () => (await api.get('/dashboard')).data, refetchInterval: 60_000 });
@@ -45,7 +46,8 @@ export default function DashboardPage() {
       {isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
       {data && (
         <>
-          {data.counts.bot_enabled === false && (
+          <BotSwitch className="mb-4 max-w-sm" />
+          {data.counts.bot_enabled === false && !can('agent:write') && (
             <p className="mb-4 flex items-center gap-2 rounded-xl border bg-accent px-4 py-2.5 text-sm text-accent-foreground">
               <Robot size={17} aria-hidden /> The AI bot is switched off, so new chats wait for the team.
               {can('agent:write') && <Link to="/ai/agent" className="ml-auto font-bold underline">Turn it on</Link>}
@@ -93,6 +95,10 @@ export default function DashboardPage() {
                 <Fact k="Collected" v={rupees(data.month.bookings.collected)} />
                 <Fact k="Typical reply" v={duration(data.month.response.median_secs)} />
                 <Fact k="Handed to team" v={percent(data.month.handover.rate_pct)} />
+                {data.month.ai && <>
+                  <Fact k="AI spend" v={rupees(data.month.ai.cost, true)} sub={`${count(data.month.ai.runs)} AI replies · ${count(data.month.ai.tokens)} tokens`} />
+                  <Fact k="AI cost per booking" v={data.month.ai.cost_per_booking != null ? rupees(data.month.ai.cost_per_booking, true) : '—'} />
+                </>}
               </dl>
               {can('analytics:read') && <Button variant="ghost" size="sm" className="mt-3" nativeButton={false} render={<Link to="/analytics" />}>Full analytics <ArrowRight size={14} /></Button>}
             </section>

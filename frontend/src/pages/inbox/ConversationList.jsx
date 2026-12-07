@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { useConversations, useCounts } from './useInbox';
 import { shortTime, displayName } from './format';
+import BotSwitch from '@/components/BotSwitch';
 
 const FILTERS = [
   ['all', 'All'], ['needs_human', 'Needs human'], ['mine', 'Mine'], ['unread', 'Unread'], ['bot', 'Bot'], ['human', 'Human'], ['closed', 'Closed'],
@@ -37,6 +38,7 @@ export default function ConversationList({ activeId }) {
   return (
     <div className="flex h-full flex-col">
       <div className="space-y-2 border-b p-3">
+        <BotSwitch />
         <div className="relative">
           <MagnifyingGlass size={16} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <Input aria-label="Search conversations" placeholder="Search name or number" value={input} onChange={(e) => setInput(e.target.value)} className="h-9 pl-8" />

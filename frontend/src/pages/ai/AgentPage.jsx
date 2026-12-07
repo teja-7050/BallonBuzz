@@ -229,9 +229,16 @@ function ModelTab({ draft, set, config, canWrite }) {
         <Card>
           <CardHeader>
             <CardTitle>Cost tracking</CardTitle>
-            <CardDescription>Price per 1 million tokens, used for the AI cost numbers in Analytics.</CardDescription>
+            <CardDescription>
+              DeepSeek models are costed from DeepSeek’s own price list (Flash: $0.30 input, $0.006 cached input, $1.20 output per 1M tokens;
+              half price off-peak), so these fields are only used for other models.
+            </CardDescription>
           </CardHeader>
           <CardContent className="grid grid-cols-3 gap-3">
+            <div className="col-span-3">
+              <NumberField id="usd_inr" label="1 US dollar in rupees" hint="Used to show the AI spend in ₹" value={draft.settings?.usd_inr ?? 84} min={10} max={500} step={0.5}
+                onChange={(v) => set('settings')({ ...draft.settings, usd_inr: v })} />
+            </div>
             {['input', 'cached_input', 'output'].map((k) => (
               <NumberField key={k} id={`price-${k}`} label={k === 'cached_input' ? 'Cached input' : k[0].toUpperCase() + k.slice(1)}
                 value={draft.pricing_per_1m?.[k] ?? 0} min={0} step={0.01}

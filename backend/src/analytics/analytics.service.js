@@ -282,7 +282,7 @@ async function overview(tenantId) {
     today, timezone: tz,
     counts: { ...c, advance_pending_amount: num(c.advance_pending_amount) },
     upcoming: upcoming.rows.map((b) => ({ ...b, balance_amount: num(b.balance_amount) })),
-    month: { from: `${today.slice(0, 8)}01`, to: today, funnel: month.funnel, bookings: month.bookings, handover: month.handover, response: month.response },
+    month: { from: `${today.slice(0, 8)}01`, to: today, funnel: month.funnel, bookings: month.bookings, handover: month.handover, response: month.response, ai: month.ai },
   };
 }
 
