@@ -549,6 +549,22 @@ describe('robustness', () => {
     await pool.query(`UPDATE ai_agent_config SET fallback_model = NULL`);
   });
 
+  test('a big batch of photos from the phone counts as one entry, so earlier details stay in view', async () => {
+    llm.script(say('Noted.'));
+    const s = await chat('It is at home');
+    const cv = await one(`SELECT id, tenant_id, contact_id FROM conversations WHERE id = $1`, [s.conversation.id]);
+    for (let i = 0; i < 30; i += 1) {
+      await pool.query(`INSERT INTO messages (tenant_id, conversation_id, contact_id, direction, sender_type, message_type, body, status, created_at)
+                        VALUES ($1,$2,$3,'outbound','agent','image',$4,'sent', now() + ($5 || ' seconds')::interval)`,
+      [cv.tenant_id, cv.id, cv.contact_id, i === 0 ? 'Cellar designs' : null, String(i + 1)]);
+    }
+    const ctx = require('../src/agent/context');
+    const hist = await ctx.history(cv.id, 20);
+    const chatText = ctx.toChat(hist).map((m) => m.content).join('\n');
+    expect(chatText).toContain('It is at home');
+    expect(chatText).toContain('30 photos sent by the team from the phone: Cellar designs');
+  });
+
   test('token usage and cost are recorded per run', async () => {
     llm.script(say('Hi! 🎈'));
     const s = await chat('hi');

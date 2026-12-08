@@ -59,7 +59,8 @@ function describeMessage(m) {
   const p = m.payload || {};
   switch (m.message_type) {
     case 'text': return m.body;
-    case 'image': return m.direction === 'inbound' ? `[Customer sent a photo${m.body ? `: ${m.body}` : ''}] (to price a design like it, call estimate_from_photo)` : `[Photo sent: ${(m.body || '').replace(/\n/g, ' · ')}${m.gallery_item_id ? ` (photo_id ${m.gallery_item_id})` : ''}]`;
+    case 'image': if (m.burst > 1) return `[${m.burst} photos sent by the team from the phone${m.captions?.length ? `: ${m.captions.join(' · ').replace(/\n/g, ' ')}` : ''}]`;
+      return m.direction === 'inbound' ? `[Customer sent a photo${m.body ? `: ${m.body}` : ''}] (to price a design like it, call estimate_from_photo)` : `[Photo sent: ${(m.body || '').replace(/\n/g, ' · ')}${m.gallery_item_id ? ` (photo_id ${m.gallery_item_id})` : ''}]`;
     case 'location': return `[Customer shared a location pin: latitude ${p.latitude}, longitude ${p.longitude}${p.name ? `, ${p.name}` : ''}${p.address ? `, ${p.address}` : ''}]`;
     case 'interactive': case 'button': return m.direction === 'inbound' ? `[Tapped: ${m.body}]` : (m.body || '[Buttons sent]');
     case 'audio': return '[Voice note: you cannot listen to it. Politely ask them to type.]';
@@ -71,13 +72,31 @@ function describeMessage(m) {
   }
 }
 
+// A photo the team sends from the phone (often dozens in a row) is not one of our gallery items.
+const phonePhoto = (m) => m.direction === 'outbound' && m.sender_type === 'agent' && !m.gallery_item_id
+  && ['image', 'video', 'unsupported'].includes(m.message_type);
+
+/**
+ * The last `limit` entries of the chat, oldest first. A run of photos from the phone counts as one
+ * entry, so a big batch of designs doesn't push the customer's earlier details out of view.
+ */
 async function history(conversationId, limit) {
   const { rows } = await query(
     `SELECT id, direction, sender_type, message_type, body, payload, gallery_item_id, created_at
        FROM messages
       WHERE conversation_id = $1 AND NOT is_internal_note AND status <> 'cancelled' AND message_type <> 'reaction'
-      ORDER BY created_at DESC LIMIT $2`, [conversationId, limit]);
-  return rows.reverse();
+      ORDER BY created_at DESC LIMIT $2`, [conversationId, Math.min(limit * 6, 600)]);
+  const out = [];
+  for (const m of rows.reverse()) {
+    const last = out[out.length - 1];
+    if (phonePhoto(m) && last?.burst) {
+      last.burst += 1;
+      if (m.body) last.captions.push(m.body);
+      continue;
+    }
+    out.push(phonePhoto(m) ? { ...m, message_type: 'image', burst: 1, captions: m.body ? [m.body] : [] } : m);
+  }
+  return out.slice(-limit);
 }
 
 /**
