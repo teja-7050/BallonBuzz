@@ -16,6 +16,8 @@ import LeadsPage from '@/pages/leads/LeadsPage';
 import TemplatesPage from '@/pages/marketing/TemplatesPage';
 import BroadcastsPage from '@/pages/marketing/BroadcastsPage';
 import FollowupsPage from '@/pages/marketing/FollowupsPage';
+import BirthdaysPage from '@/pages/marketing/BirthdaysPage';
+import DripsPage from '@/pages/marketing/DripsPage';
 import DashboardPage from '@/pages/analytics/DashboardPage';
 import AnalyticsPage from '@/pages/analytics/AnalyticsPage';
 import UsersPage from '@/pages/admin/UsersPage';
@@ -68,6 +70,8 @@ export default function App() {
           <Route path="/templates" element={<RequirePermission permission="templates:read"><TemplatesPage /></RequirePermission>} />
           <Route path="/broadcasts" element={<RequirePermission permission="broadcasts:read"><BroadcastsPage /></RequirePermission>} />
           <Route path="/followups" element={<RequirePermission permission="automations:read"><FollowupsPage /></RequirePermission>} />
+          <Route path="/drips" element={<RequirePermission permission="automations:read"><DripsPage /></RequirePermission>} />
+          <Route path="/birthdays" element={<RequirePermission permission="leads:read"><BirthdaysPage /></RequirePermission>} />
           <Route path="/bookings" element={<RequirePermission permission="bookings:read"><BookingsPage /></RequirePermission>} />
           <Route path="/contacts" element={<RequirePermission permission="leads:read"><LeadsPage /></RequirePermission>} />
           <Route path="/gallery" element={<RequirePermission permission="gallery:read"><GalleryPage /></RequirePermission>} />

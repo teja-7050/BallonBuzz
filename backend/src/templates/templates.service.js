@@ -6,7 +6,7 @@ const graph = require('../whatsapp/graph');
 const { getForSending, brandOf } = require('../whatsapp/account.service');
 const { placeholders, VARIABLE_KEYS } = require('./render');
 
-const PURPOSES = ['booking_confirmation', 'advance_reminder', 'event_reminder', 'review_request', 'quote_followup', 'enquiry_followup', 'handover_alert', 'broadcast'];
+const PURPOSES = ['booking_confirmation', 'advance_reminder', 'event_reminder', 'review_request', 'quote_followup', 'enquiry_followup', 'birthday_drip', 'handover_alert', 'broadcast'];
 const META_STATUS = { APPROVED: 'approved', PENDING: 'pending', REJECTED: 'rejected', PAUSED: 'paused', DISABLED: 'disabled', IN_APPEAL: 'pending', PENDING_DELETION: 'disabled', DELETED: 'disabled', LIMIT_EXCEEDED: 'paused' };
 
 /** Ready-made templates for BalloonsBuzz, submitted to Meta from the Templates page. */
@@ -40,18 +40,42 @@ const RECOMMENDED = [
     body: 'Hello {{1}}, this is BalloonsBuzz following up on your decoration enquiry. Would you like to go ahead, or shall we share a few more designs? Please reply here and we will be happy to help.',
     map: { 1: 'contact.first_name' },
     examples: ['Kavya'],
+    buttons: ['Yes, interested', 'Not interested'],
   },
   {
     name: 'bb_followup_2', category: 'MARKETING', purpose: 'enquiry_followup', language: 'en',
     body: 'Hello {{1}}, a gentle reminder from BalloonsBuzz about your decoration enquiry. Dates are filling up, so please reply here if you would like us to reserve your date.',
     map: { 1: 'contact.first_name' },
     examples: ['Kavya'],
+    buttons: ['Yes, interested', 'Not interested'],
   },
   {
     name: 'bb_followup_3', category: 'MARKETING', purpose: 'enquiry_followup', language: 'en',
     body: 'Hello {{1}}, this is our last follow-up from BalloonsBuzz on your decoration enquiry. If you still need a decoration, simply reply here and our team will assist you. Thank you.',
     map: { 1: 'contact.first_name' },
     examples: ['Kavya'],
+    buttons: ['Yes, interested', 'Not interested'],
+  },
+  {
+    name: 'bb_bday_reminder_1', category: 'MARKETING', purpose: 'birthday_drip', language: 'en',
+    body: 'Hello {{1}}, last year you contacted BalloonsBuzz for a birthday celebration around this time. As the birthday is coming up again, we would be glad to help with this year\'s decoration. Reply here to see our latest designs.',
+    map: { 1: 'contact.first_name' },
+    examples: ['Kavya'],
+    buttons: ['Yes, show designs', 'Not interested'],
+  },
+  {
+    name: 'bb_bday_reminder_2', category: 'MARKETING', purpose: 'birthday_drip', language: 'en',
+    body: 'Hello {{1}}, a gentle reminder from BalloonsBuzz: the birthday is only a few days away. If you would like a decoration, please reply soon so that we can reserve your date.',
+    map: { 1: 'contact.first_name' },
+    examples: ['Kavya'],
+    buttons: ['Yes, interested', 'Not interested'],
+  },
+  {
+    name: 'bb_bday_wish', category: 'MARKETING', purpose: 'birthday_drip', language: 'en',
+    body: 'Hello {{1}}, BalloonsBuzz wishes a very happy birthday to your loved one today! Thank you for being with us, and we hope the day is full of joy. 🎈',
+    map: { 1: 'contact.first_name' },
+    examples: ['Kavya'],
+    buttons: ['Thank you', 'Not interested'],
   },
   {
     name: 'bb_handover_alert', category: 'UTILITY', purpose: 'handover_alert', language: 'en',
@@ -183,9 +207,10 @@ async function submitRecommended(tenantId, name, accountId = null) {
   // Either the generic name (bb_…) or this number's own (bu_…).
   const r = recommendedFor(acc).find((x) => x.name === name || x.base === name);
   if (!r) throw notFound('Unknown template');
+  const buttons = r.buttons?.length ? [{ type: 'BUTTONS', buttons: r.buttons.map((text) => ({ type: 'QUICK_REPLY', text })) }] : [];
   const res = await graph.post(`${acc.waba_id}/message_templates`, {
     name: r.name, language: r.language, category: r.category,
-    components: [{ type: 'BODY', text: r.body, example: { body_text: [r.examples] } }],
+    components: [{ type: 'BODY', text: r.body, example: { body_text: [r.examples] } }, ...buttons],
   }, { token: acc.token });
   const status = META_STATUS[res?.status] || 'pending';
   const { rows: [t] } = await query(
@@ -194,7 +219,7 @@ async function submitRecommended(tenantId, name, accountId = null) {
      ON CONFLICT (whatsapp_account_id, name, language) DO UPDATE SET status = EXCLUDED.status, meta_template_id = EXCLUDED.meta_template_id,
        components = EXCLUDED.components, purpose = COALESCE(templates.purpose, EXCLUDED.purpose)
      RETURNING *`,
-    [tenantId, acc.id, r.name, r.language, r.category, status, JSON.stringify([{ type: 'BODY', text: r.body }]), res?.id || null, r.purpose, JSON.stringify(r.map)]);
+    [tenantId, acc.id, r.name, r.language, r.category, status, JSON.stringify([{ type: 'BODY', text: r.body }, ...buttons]), res?.id || null, r.purpose, JSON.stringify(r.map)]);
   return t;
 }
 

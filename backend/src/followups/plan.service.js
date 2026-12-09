@@ -40,7 +40,7 @@ async function savePlan(tenantId, body) {
   const steps = checkSteps(body.steps);
   if (body.auto_start && steps.some((s) => !s.template)) throw badRequest('Choose a template for every message before starting follow-ups automatically');
   await checkTemplates(tenantId, steps);
-  const plan = { steps, auto_start: !!body.auto_start };
+  const plan = { steps, auto_start: !!body.auto_start, paused: (await getPlan(tenantId)).paused === true };
   const { rowCount } = await query(
     `UPDATE business_settings SET extra = coalesce(extra, '{}'::jsonb) || jsonb_build_object('followup_plan', $2::jsonb) WHERE tenant_id = $1`,
     [tenantId, JSON.stringify(plan)]);
@@ -105,7 +105,7 @@ async function start(tenantId, leadIds, rawSteps, { offsetDays = 0, now = new Da
  * that haven't had follow-ups since the customer last wrote. The first message goes out now.
  */
 async function autoStart(tenantId, plan) {
-  if (!plan?.auto_start || !plan.steps?.length || plan.steps.some((s) => !s.template)) return 0;
+  if (!plan?.auto_start || plan.paused || !plan.steps?.length || plan.steps.some((s) => !s.template)) return 0;
   const first = Number(plan.steps[0].days);
   const { rows } = await query(
     `SELECT l.id FROM leads l JOIN conversations cv ON cv.id = l.conversation_id JOIN contacts ct ON ct.id = l.contact_id

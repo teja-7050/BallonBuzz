@@ -78,6 +78,12 @@ async function sendFollowupJob({ followup_id: id }) {
          FROM followups f JOIN contacts ct ON ct.id = f.contact_id LEFT JOIN leads l ON l.id = f.lead_id LEFT JOIN conversations cv ON cv.id = f.conversation_id
         WHERE f.id = $1`, [id]);
     if (f.is_sandbox) return skip('skipped', 'test chat');
+    // Campaign paused: hold the message (it stays waiting; Resume sends it).
+    if (await require('../followups/drips.service').isPaused(f.tenant_id, f.kind)) return;
+    if (f.content.birthday_id) {
+      const { rows: [bd] } = await query(`SELECT status FROM birthdays WHERE id = $1`, [f.content.birthday_id]);
+      if (bd?.status !== 'active') return skip('skipped', 'birthday messages stopped');
+    }
     if (x.status && !OPEN.includes(x.status)) return skip('skipped', x.status === 'won' ? 'enquiry booked' : 'enquiry lost');
     if (x.opted_in === false) return skip('skipped', 'customer asked not to be messaged');
     const { rows: [tpl] } = await query(

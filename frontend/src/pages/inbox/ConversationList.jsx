@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { NavLink, useSearchParams } from 'react-router-dom';
-import { MagnifyingGlass, Robot, User, Pause, HandWaving } from '@phosphor-icons/react';
+import { MagnifyingGlass, Robot, User, Pause, HandWaving, SpeakerHigh, SpeakerSlash } from '@phosphor-icons/react';
+import { soundOn, setSoundOn, playIncoming } from '@/lib/sound';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { useConversations, useCounts } from './useInbox';
@@ -25,6 +26,19 @@ export function ModeBadge({ mode, className }) {
   );
 }
 
+/** New-message sound on/off (remembered in this browser). */
+function SoundToggle() {
+  const [on, setOn] = useState(soundOn);
+  const Icon = on ? SpeakerHigh : SpeakerSlash;
+  return (
+    <button type="button" onClick={() => { setSoundOn(!on); setOn(!on); if (!on) playIncoming(); }}
+      className="rounded-lg border p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+      aria-label={on ? 'Mute new-message sound' : 'Turn on new-message sound'} title={on ? 'Sound on for new messages' : 'Sound off'}>
+      <Icon size={17} weight="bold" />
+    </button>
+  );
+}
+
 export default function ConversationList({ activeId }) {
   const [params] = useSearchParams();
   const [filter, setFilter] = useState(() => (FILTERS.some(([k]) => k === params.get('filter')) ? params.get('filter') : 'all'));
@@ -38,7 +52,10 @@ export default function ConversationList({ activeId }) {
   return (
     <div className="flex h-full flex-col">
       <div className="space-y-2 border-b p-3">
-        <BotSwitch />
+        <div className="flex items-center gap-2">
+          <BotSwitch className="flex-1" />
+          <SoundToggle />
+        </div>
         <div className="relative">
           <MagnifyingGlass size={16} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <Input aria-label="Search conversations" placeholder="Search name or number" value={input} onChange={(e) => setInput(e.target.value)} className="h-9 pl-8" />

@@ -113,6 +113,10 @@ async function handleInboundMessage(ev) {
   // STOP / START: marketing opt-out (WhatsApp policy). No AI reply to these.
   if (n.message_type === 'text' && await handleOptOut(route.tenantId, stored, n.body)) return;
 
+  // "Not interested" (the button on follow-up and birthday templates, or typed): stop the reminders.
+  if (['text', 'button', 'interactive'].includes(n.message_type)
+    && await require('../followups/not-interested').handleNotInterested(route.tenantId, stored, n.body)) return;
+
   // The team's own alert phones: never answered by the bot.
   const { rows: [staff] } = await query(
     `SELECT 1 FROM business_settings WHERE tenant_id = $1 AND $2 = ANY(staff_alert_phones)`, [route.tenantId, phone]);

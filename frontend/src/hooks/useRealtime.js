@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, apiUrl } from '@/lib/api';
+import { playIncoming } from '@/lib/sound';
 
 /**
  * One Server-Sent-Events connection per signed-in tab. Events carry ids only;
@@ -26,7 +27,10 @@ export function useRealtime(enabled) {
     };
     const listen = () => {
       es = new EventSource(apiUrl('/stream'), { withCredentials: true });
-      es.addEventListener('message.new', onMessage);
+      es.addEventListener('message.new', (e) => {
+        onMessage(e);
+        if (safeParse(e.data).direction === 'inbound') playIncoming();   // only customers' messages
+      });
       es.addEventListener('message.status', (e) => {
         const d = safeParse(e.data);
         if (d.conversation_id) qc.invalidateQueries({ queryKey: ['messages', d.conversation_id] });

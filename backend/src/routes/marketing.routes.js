@@ -176,6 +176,34 @@ router.put('/followup-plan', can('automations:write'), ah(async (req, res) => {
   res.json({ plan });
 }));
 
+// ── drip campaigns: track, pause, resume, stop ───────────────────
+const drips = require('../followups/drips.service');
+const dripKind = z.enum(Object.keys(drips.CAMPAIGNS));
+
+router.get('/drips', can('automations:read'), ah(async (req, res) => res.json({ campaigns: await drips.overview(req.user.tenantId) })));
+
+router.get('/drips/:kind/recipients', can('automations:read'), ah(async (req, res) => {
+  const kind = parse(dripKind, req.params.kind);
+  const { filter } = parse(z.object({ filter: z.enum(['all', 'active']).default('all') }), req.query);
+  res.json({ recipients: await drips.recipients(req.user.tenantId, kind, { filter }) });
+}));
+
+router.post('/drips/:kind/:action', can('automations:write'), ah(async (req, res) => {
+  const kind = parse(dripKind, req.params.kind);
+  const action = parse(z.enum(['pause', 'resume', 'stop']), req.params.action);
+  const n = await drips[action](req.user.tenantId, kind);
+  await audit.fromReq(req, { action: `drip.${action}`, entityType: 'business_settings', entityId: null, after: { kind, affected: n ?? null } });
+  res.json({ ok: true, affected: n ?? 0 });
+}));
+
+router.post('/drips/:kind/recipients/:contactId/stop', can('automations:write'), ah(async (req, res) => {
+  const kind = parse(dripKind, req.params.kind);
+  const contactId = parse(uuid, req.params.contactId);
+  const n = await drips.stopFor(req.user.tenantId, kind, contactId);
+  await audit.fromReq(req, { action: 'drip.stop_contact', entityType: 'contact', entityId: contactId, after: { kind, stopped: n } });
+  res.json({ stopped: n });
+}));
+
 router.patch('/automations/:id', can('automations:write'), ah(async (req, res) => {
   const id = parse(uuid, req.params.id);
   const b = parse(z.object({

@@ -178,6 +178,7 @@ async function runDue({ tenantId = null } = {}) {
   try {
     // eslint-disable-next-line global-require
     result.enquiry_followup = await require('../followups/plan.service').autoStartAll({ tenantId });
+    result.birthdays = await require('../birthdays/birthdays.service').runAll({ tenantId });
   } catch (err) {
     logger.error('enquiry follow-up start failed', { error: err.message });
     result.enquiry_followup = `error: ${err.message}`;

@@ -404,7 +404,7 @@ describe('enquiry follow-ups (days + templates)', () => {
     expect((await agent.put('/api/followup-plan', { steps: STEPS })).status).toBe(403);
     expect((await put({ steps: STEPS })).status).toBe(200);
     const got = (await owner.get('/api/followup-plan')).body;
-    expect(got.plan).toEqual({ steps: STEPS, auto_start: false });
+    expect(got.plan).toEqual({ steps: STEPS, auto_start: false, paused: false });
     expect(got.templates.map((t) => t.name)).toEqual(expect.arrayContaining(['bb_followup_1', 'bb_followup_3']));
   });
 
@@ -476,5 +476,143 @@ describe('enquiry follow-ups (days + templates)', () => {
     await automations.runDue({ tenantId });
     expect(await one(`SELECT count(*)::int AS n FROM followups WHERE lead_id = $1`, [q.lead_id])).toEqual({ n: 2 });
     await owner.put('/api/followup-plan', { steps: STEPS, auto_start: false });
+  });
+});
+
+describe('birthdays, drip campaigns and "Not interested"', () => {
+  const birthdays = require('../src/birthdays/birthdays.service');
+  const BODY = 'Hello {{1}}, BalloonsBuzz here about the birthday.';
+  const DAY = 86_400_000;
+  const istDate = (ms) => new Date(ms + 330 * 60_000).toISOString().slice(0, 10);
+  let birthdayOcc;
+  beforeAll(async () => {
+    ({ id: birthdayOcc } = await one(`SELECT id FROM occasions WHERE tenant_id = $1 AND name = 'Birthday'`, [tenantId]));
+    for (const name of ['bb_bday_reminder_1', 'bb_bday_reminder_2', 'bb_bday_wish']) {
+      await pool.query(
+        `INSERT INTO templates (tenant_id, whatsapp_account_id, name, language, category, status, components, purpose, variable_map)
+         VALUES ($1,$2,$3,'en','MARKETING','approved',$4,'birthday_drip','{"1":"contact.first_name"}')
+         ON CONFLICT (whatsapp_account_id, name, language) DO UPDATE SET status = 'approved'`,
+        [tenantId, accountId, name, JSON.stringify([{ type: 'BODY', text: BODY }, { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Not interested' }] }])]);
+    }
+  });
+  afterAll(async () => {
+    await pool.query(`UPDATE business_settings SET extra = extra - 'birthday_plan' - 'followup_plan' WHERE tenant_id = $1`, [tenantId]);
+  });
+  const PLAN = { enabled: true, steps: [{ days_before: 10, template: 'bb_bday_reminder_1' }, { days_before: 5, template: 'bb_bday_reminder_2' }, { days_before: 0, template: 'bb_bday_wish' }] };
+
+  /** A customer whose birthday enquiry was last year, with the birthday `inDays` from now. */
+  async function lastYearsBirthday(name, inDays) {
+    const c = await customer(name);
+    const day = istDate(Date.now() + inDays * DAY);
+    const lastYear = `${Number(day.slice(0, 4)) - 1}${day.slice(4)}`;
+    const { rows: [l] } = await pool.query(
+      `INSERT INTO leads (tenant_id, contact_id, conversation_id, status, occasion_id, event_date, notes, created_at)
+       VALUES ($1,$2,$3,'won',$4,$5,'For: boy. Age: 1', now() - interval '1 year') RETURNING id`, [tenantId, c.contact_id, c.conversation_id, birthdayOcc, lastYear]);
+    await birthdays.syncFromLeads(tenantId);
+    const b = await one(`SELECT * FROM birthdays WHERE lead_id = $1`, [l.id]);
+    return { ...c, lead_id: l.id, birthday: b };
+  }
+  const sendDue = async () => { await pool.query(`UPDATE jobs SET run_at = now() WHERE name = 'send_followup' AND status = 'queued'`); await drain(); };
+
+  test('birthday enquiries are saved automatically (and follow a corrected date); other occasions are not', async () => {
+    const c = await lastYearsBirthday('Bday Bhavana', 20);
+    expect(c.birthday).toMatchObject({ source: 'enquiry', status: 'active', age_then: 1, event: 'Birthday' });
+    const other = await customer('Wedding Wendy');
+    const { id: wedding } = await one(`SELECT id FROM occasions WHERE tenant_id = $1 AND name <> 'Birthday' AND name !~* 'birthday' LIMIT 1`, [tenantId]);
+    await pool.query(`INSERT INTO leads (tenant_id, contact_id, conversation_id, occasion_id, event_date, status) VALUES ($1,$2,$3,$4,'2026-05-05','won')`, [tenantId, other.contact_id, other.conversation_id, wedding]);
+    await birthdays.syncFromLeads(tenantId);
+    expect(await one(`SELECT count(*)::int AS n FROM birthdays WHERE contact_id = $1`, [other.contact_id])).toEqual({ n: 0 });
+    await pool.query(`UPDATE leads SET event_date = '2025-03-14' WHERE id = $1`, [c.lead_id]);
+    await birthdays.syncFromLeads(tenantId);
+    expect(await one(`SELECT birth_month, birth_day, first_year FROM birthdays WHERE id = $1`, [c.birthday.id])).toEqual({ birth_month: 3, birth_day: 14, first_year: 2025 });
+    const list = (await owner.get('/api/birthdays?filter=all')).body.birthdays;
+    expect(list.find((b) => b.id === c.birthday.id)).toMatchObject({ contact_name: 'Bday Bhavana', turning: expect.any(Number) });
+  });
+
+  test('the drip: a reminder 10 days before; after a reply the next reminder is left out; the wish goes on the day', async () => {
+    expect((await owner.put('/api/birthdays/plan', { ...PLAN, steps: [{ days_before: 5, template: 'x' }, { days_before: 10, template: 'y' }] })).status).toBe(400);
+    expect((await owner.put('/api/birthdays/plan', PLAN)).status).toBe(200);
+    const c = await lastYearsBirthday('Drip Divya', 10);
+    const plan = await birthdays.getPlan(tenantId);
+    await birthdays.runDrip(tenantId, plan);
+    await birthdays.runDrip(tenantId, plan);
+    expect(await one(`SELECT count(*)::int AS n FROM followups WHERE kind = 'birthday_drip' AND contact_id = $1`, [c.contact_id])).toEqual({ n: 1 });
+    await sendDue();
+    const first = await one(`SELECT f.status, m.message_type FROM followups f JOIN messages m ON m.id = f.message_id WHERE f.kind = 'birthday_drip' AND f.contact_id = $1`, [c.contact_id]);
+    expect(first).toEqual({ status: 'sent', message_type: 'template' });
+
+    await pool.query(`UPDATE followups SET sent_at = now() - interval '1 hour' WHERE kind = 'birthday_drip' AND contact_id = $1`, [c.contact_id]);
+    await say(c, 'Yes, show designs');
+    await birthdays.runDrip(tenantId, plan, new Date(Date.now() + 5 * DAY));     // 5 days before: replied, so no reminder
+    await birthdays.runDrip(tenantId, plan, new Date(Date.now() + 10 * DAY));    // on the day: the wish
+    const { rows } = await pool.query(`SELECT content FROM followups WHERE kind = 'birthday_drip' AND contact_id = $1 ORDER BY created_at`, [c.contact_id]);
+    expect(rows.map((r) => r.content.template)).toEqual(['bb_bday_reminder_1', 'bb_bday_wish']);
+  });
+
+  test('"Not interested" (the template button) stops birthday and follow-up messages, closes the enquiry, and the bot stays quiet', async () => {
+    const c = await lastYearsBirthday('No Thanks Nisha', 10);
+    await birthdays.runDrip(tenantId, await birthdays.getPlan(tenantId));
+    expect(await one(`SELECT count(*)::int AS n FROM followups WHERE kind = 'birthday_drip' AND contact_id = $1 AND status = 'pending'`, [c.contact_id])).toEqual({ n: 1 });
+    const { rows: [l] } = await pool.query(`INSERT INTO leads (tenant_id, contact_id, conversation_id, status) VALUES ($1,$2,$3,'quoted') RETURNING id`,
+      [tenantId, c.contact_id, c.conversation_id]);
+    await pool.query(`INSERT INTO templates (tenant_id, whatsapp_account_id, name, language, category, status, components, variable_map)
+                      VALUES ($1,$2,'bb_followup_1','en','MARKETING','approved','[{"type":"BODY","text":"Hello {{1}}"}]','{"1":"contact.first_name"}')
+                      ON CONFLICT (whatsapp_account_id, name, language) DO NOTHING`, [tenantId, accountId]);
+    await owner.post('/api/leads/followups', { lead_ids: [l.id], steps: [{ days: 2, template: 'bb_followup_1' }] });
+    await postWebhook(envelope({ contacts: [{ profile: { name: c.name }, wa_id: c.phone }],
+      messages: [{ from: c.phone, id: `wamid.NI${Date.now()}`, timestamp: ts(), type: 'button', button: { text: 'Not interested', payload: 'Not interested' } }] }));
+    await drain();
+    expect(await one(`SELECT status, stopped_reason FROM birthdays WHERE id = $1`, [c.birthday.id])).toEqual({ status: 'stopped', stopped_reason: 'Customer replied "Not interested"' });
+    expect(await one(`SELECT count(*)::int AS n FROM followups WHERE contact_id = $1 AND status = 'pending'`, [c.contact_id])).toEqual({ n: 0 });
+    expect(await one(`SELECT status, lost_reason FROM leads WHERE id = $1`, [l.id])).toEqual({ status: 'lost', lost_reason: 'Customer said "Not interested"' });
+    const last = await one(`SELECT sender_type, body FROM messages WHERE conversation_id = $1 AND direction = 'outbound' ORDER BY created_at DESC LIMIT 1`, [c.conversation_id]);
+    expect(last).toMatchObject({ sender_type: 'system', body: expect.stringMatching(/^Noted, thank you/) });
+    expect(await one(`SELECT count(*)::int AS n FROM ai_runs WHERE conversation_id = $1`, [c.conversation_id])).toEqual({ n: 0 });
+  });
+
+  test('drip campaigns: tracked, paused (messages held), resumed (sent), stopped (cancelled, switched off); stop for one customer', async () => {
+    const c = await lastYearsBirthday('Pause Pooja', 10);
+    await owner.post('/api/drips/birthday_drip/pause', {});
+    await birthdays.runDrip(tenantId, await birthdays.getPlan(tenantId));          // paused: nothing new starts
+    expect(await one(`SELECT count(*)::int AS n FROM followups WHERE kind = 'birthday_drip' AND contact_id = $1`, [c.contact_id])).toEqual({ n: 0 });
+    await owner.post('/api/drips/birthday_drip/resume', {});
+    await birthdays.runDrip(tenantId, await birthdays.getPlan(tenantId));
+    await owner.post('/api/drips/birthday_drip/pause', {});
+    await sendDue();
+    expect(await one(`SELECT status FROM followups WHERE kind = 'birthday_drip' AND contact_id = $1`, [c.contact_id])).toEqual({ status: 'pending' });
+    const resumed = await owner.post('/api/drips/birthday_drip/resume', {});
+    expect(resumed.body.affected).toBeGreaterThanOrEqual(1);
+    await sendDue();
+    expect(await one(`SELECT status FROM followups WHERE kind = 'birthday_drip' AND contact_id = $1`, [c.contact_id])).toEqual({ status: 'sent' });
+
+    const ov = (await owner.get('/api/drips')).body.campaigns.find((x) => x.kind === 'birthday_drip');
+    expect(ov).toMatchObject({ on: true, paused: false });
+    expect(ov.sent).toBeGreaterThanOrEqual(2);
+    expect(ov.not_interested).toBeGreaterThanOrEqual(1);
+    const people = (await owner.get('/api/drips/birthday_drip/recipients?filter=all')).body.recipients;
+    expect(people.find((p) => p.contact_id === c.contact_id)).toMatchObject({ sent: 1, total: 1, state: 'completed' });
+    expect(people.find((p) => p.contact_name === 'No Thanks Nisha')).toMatchObject({ state: 'not_interested' });
+
+    const d = await lastYearsBirthday('Stop Sunil', 10);
+    await birthdays.runDrip(tenantId, await birthdays.getPlan(tenantId));
+    expect((await owner.post(`/api/drips/birthday_drip/recipients/${d.contact_id}/stop`, {})).body).toEqual({ stopped: 1 });
+    expect(await one(`SELECT status FROM birthdays WHERE id = $1`, [d.birthday.id])).toEqual({ status: 'stopped' });
+
+    const e = await lastYearsBirthday('Stop All', 10);
+    await birthdays.runDrip(tenantId, await birthdays.getPlan(tenantId));
+    expect((await agent.post('/api/drips/birthday_drip/stop', {})).status).toBe(403);
+    expect((await owner.post('/api/drips/birthday_drip/stop', {})).body.affected).toBeGreaterThanOrEqual(1);
+    expect(await one(`SELECT status, cancel_reason FROM followups WHERE kind = 'birthday_drip' AND contact_id = $1`, [e.contact_id]))
+      .toEqual({ status: 'cancelled', cancel_reason: 'campaign stopped by the team' });
+    expect((await birthdays.getPlan(tenantId)).enabled).toBe(false);
+  });
+
+  test('the drip templates are submitted to Meta with a "Not interested" button', async () => {
+    graph.respond(200, { id: 'm10', status: 'PENDING', category: 'MARKETING' });
+    const r = await owner.post('/api/templates/recommended/bb_bday_wish', {});
+    expect(r.status).toBe(201);
+    const body = graph.requests[0].body;
+    expect(body.components[1]).toEqual({ type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Thank you' }, { type: 'QUICK_REPLY', text: 'Not interested' }] });
+    expect(r.body.template.components[1].type).toBe('BUTTONS');
   });
 });
