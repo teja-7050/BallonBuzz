@@ -540,6 +540,11 @@ describe('birthdays, drip campaigns and "Not interested"', () => {
     await sendDue();
     const first = await one(`SELECT f.status, m.message_type FROM followups f JOIN messages m ON m.id = f.message_id WHERE f.kind = 'birthday_drip' AND f.contact_id = $1`, [c.contact_id]);
     expect(first).toEqual({ status: 'sent', message_type: 'template' });
+    // the inbox shows the template's buttons; Meta gets only name, language and components
+    const sentMsg = await one(`SELECT m.payload FROM followups f JOIN messages m ON m.id = f.message_id WHERE f.kind = 'birthday_drip' AND f.contact_id = $1`, [c.contact_id]);
+    expect(sentMsg.payload.send.content.buttons).toEqual(['Not interested']);
+    const toMeta = graph.requests.find((q) => q.body?.template?.name === 'bb_bday_reminder_1');
+    expect(Object.keys(toMeta.body.template).sort()).toEqual(['components', 'language', 'name']);
 
     await pool.query(`UPDATE followups SET sent_at = now() - interval '1 hour' WHERE kind = 'birthday_drip' AND contact_id = $1`, [c.contact_id]);
     await say(c, 'Yes, show designs');

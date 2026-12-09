@@ -87,8 +87,11 @@ function buildContent(tpl, vals, statics = {}) {
     if (text == null || String(text).trim() === '') { missing.push(`{{${n}}}${key ? ` (${key})` : ''}`); text = '-'; }
     return { type: 'text', text: String(text).slice(0, 1024) };
   });
+  // The template's button labels ride along (not sent to Meta) so the inbox can show them.
+  const buttons = ((tpl.components || []).find((c) => c.type === 'BUTTONS')?.buttons || []).map((b) => b.text).filter(Boolean);
   return {
-    content: { name: tpl.name, language: tpl.language, components: params.length ? [{ type: 'body', parameters: params }] : [] },
+    content: { name: tpl.name, language: tpl.language, components: params.length ? [{ type: 'body', parameters: params }] : [],
+      ...(buttons.length ? { buttons } : {}) },
     missing,
   };
 }

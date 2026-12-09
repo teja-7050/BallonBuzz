@@ -67,6 +67,18 @@ function Content({ m }) {
   if ((m.message_type === 'interactive' || m.message_type === 'button') && m.direction === 'inbound') {
     return <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/5 px-2.5 py-0.5 font-bold text-primary">↩ {m.body}</span>;
   }
+  if (m.message_type === 'template' && m.payload?.send?.content?.buttons?.length) {
+    return (
+      <div>
+        <p className="whitespace-pre-wrap break-words">{m.body}</p>
+        <div className="mt-1.5 flex flex-col gap-1 border-t border-current/15 pt-1.5">
+          {m.payload.send.content.buttons.map((b) => (
+            <span key={b} className="rounded-md bg-background/70 px-2 py-1 text-center text-xs font-bold text-sky-700 dark:text-sky-300">↩ {b}</span>
+          ))}
+        </div>
+      </div>
+    );
+  }
   if (m.payload?.media_placeholder) return <p className="italic opacity-70">Photo or file from before connecting (on the phone only).</p>;
   if (m.message_type === 'unsupported') return <p className="italic opacity-70">This message type isn’t supported yet.</p>;
   return <p className="whitespace-pre-wrap break-words">{m.body}</p>;
