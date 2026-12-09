@@ -67,6 +67,31 @@ async function sendFollowupJob({ followup_id: id }) {
   }
 
   if (f.cancel_on_reply && f.replied) return skip('cancelled', 'customer replied');
+
+  // An enquiry follow-up: an approved WhatsApp template, so it can go out after the 24-hour window.
+  if (f.content.type === 'template') {
+    // eslint-disable-next-line global-require
+    const render = require('../templates/render');
+    const { OPEN } = require('../followups/plan.service');
+    const { rows: [x] } = await query(
+      `SELECT l.status, ct.opted_in, ct.name, ct.phone, cv.whatsapp_account_id
+         FROM followups f JOIN contacts ct ON ct.id = f.contact_id LEFT JOIN leads l ON l.id = f.lead_id LEFT JOIN conversations cv ON cv.id = f.conversation_id
+        WHERE f.id = $1`, [id]);
+    if (f.is_sandbox) return skip('skipped', 'test chat');
+    if (x.status && !OPEN.includes(x.status)) return skip('skipped', x.status === 'won' ? 'enquiry booked' : 'enquiry lost');
+    if (x.opted_in === false) return skip('skipped', 'customer asked not to be messaged');
+    const { rows: [tpl] } = await query(
+      `SELECT * FROM templates WHERE tenant_id = $1 AND name = $2 AND status = 'approved' AND ($3::uuid IS NULL OR whatsapp_account_id = $3)
+        ORDER BY updated_at DESC LIMIT 1`, [f.tenant_id, f.content.template, x.whatsapp_account_id]);
+    if (!tpl) return skip('skipped', `template "${f.content.template}" is not approved for this number yet`);
+    const { rows: [biz] } = await query(`SELECT business_name, upi_vpa, upi_payee_name FROM business_settings WHERE tenant_id = $1`, [f.tenant_id]);
+    const vals = render.values({ contact: { name: x.name, phone: x.phone }, business: biz || {} });
+    const { content, missing } = render.buildContent(tpl, vals);
+    if (missing.length) return skip('skipped', `template ${tpl.name} has unmapped or empty fields: ${missing.join(', ')}`);
+    const msg = await enqueueMessage({ tenantId: f.tenant_id, conversationId: f.conversation_id, type: 'template', senderType: 'system',
+      content: { ...content, preview_text: render.preview(tpl, vals) } });
+    return done(msg.id);
+  }
   if ((f.kind === 'bot_scheduled' || f.content.only_when_bot) && f.handling_mode !== 'bot') return skip('skipped', 'a team member has the chat');
   if (!f.window_open) return skip('skipped', '24-hour window closed (needs a template)');
   const msg = await enqueueMessage({ tenantId: f.tenant_id, conversationId: f.conversation_id, type: 'text', content: { text: f.content.text }, senderType: 'bot' });

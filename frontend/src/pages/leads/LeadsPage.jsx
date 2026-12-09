@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { useFollowupPlan, StepsEditor, FOLLOWUP_RULES } from '@/pages/marketing/followupPlan';
 import { formatDistanceToNow } from 'date-fns';
-import { MagnifyingGlass, ChatCircle, CalendarCheck } from '@phosphor-icons/react';
+import { MagnifyingGlass, ChatCircle, CalendarCheck, ClockCountdown } from '@phosphor-icons/react';
 import { PageHeader } from '@/components/layout/AppLayout';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
@@ -10,7 +13,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { NativeSelect } from '@/components/ui/native-select';
 import { Field } from '@/pages/ai/fields';
-import { api } from '@/lib/api';
+import { api, errorMessage } from '@/lib/api';
 import { useAuth } from '@/hooks/useAuth';
 import { useCatalog } from '@/hooks/useCatalog';
 import { inr } from '@/lib/money';
@@ -29,6 +32,18 @@ export default function LeadsPage() {
   const [status, setStatus] = useState('open');
   const [q, setQ] = useState('');
   const [openId, setOpenId] = useState(null);
+  const { can } = useAuth();
+  const canFollow = can('leads:write') && can('automations:read');
+  const [picked, setPicked] = useState(() => new Set());
+  const [dialog, setDialog] = useState(false);
+  const qc = useQueryClient();
+  const toggle = (id) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const stopFollowups = useMutation({
+    mutationFn: async () => (await api.post('/leads/followups/stop', { lead_ids: [...picked] })).data,
+    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['leads'] }); setPicked(new Set()); toast.success(r.stopped ? `Stopped ${r.stopped} waiting follow-up message${r.stopped === 1 ? '' : 's'}` : 'Nothing was waiting'); },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  useEffect(() => setPicked(new Set()), [status, q]);
   const { data, isLoading } = useQuery({
     queryKey: ['leads', status, q],
     queryFn: async () => (await api.get('/leads', { params: { status, q: q || undefined, limit: 100 } })).data,
@@ -52,6 +67,21 @@ export default function LeadsPage() {
         </div>
       </div>
 
+      {canFollow && leads.length > 0 && (
+        <div className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3 py-2 text-sm">
+          <label className="flex items-center gap-2 font-bold">
+            <input type="checkbox" className="size-4 accent-primary" checked={picked.size > 0 && picked.size === leads.length}
+              onChange={(e) => setPicked(e.target.checked ? new Set(leads.map((l) => l.id)) : new Set())} aria-label="Select all enquiries" />
+            {picked.size ? `${picked.size} selected` : 'Select enquiries to follow up'}
+          </label>
+          {picked.size > 0 && <>
+            <Button size="sm" className="ml-auto" onClick={() => setDialog(true)}><ClockCountdown size={15} /> Follow up</Button>
+            <Button size="sm" variant="outline" onClick={() => stopFollowups.mutate()} disabled={stopFollowups.isPending}>Stop follow-ups</Button>
+            <Button size="sm" variant="ghost" onClick={() => setPicked(new Set())}>Clear</Button>
+          </>}
+        </div>
+      )}
+
       <div className="overflow-hidden rounded-xl border bg-card">
         {isLoading && <p className="p-4 text-sm text-muted-foreground">Loading…</p>}
         {!isLoading && !leads.length && <p className="p-6 text-center text-sm text-muted-foreground">No leads here yet. They appear as soon as a customer messages on WhatsApp.</p>}
@@ -59,8 +89,13 @@ export default function LeadsPage() {
           {leads.map((l) => {
             const [label, tone] = LEAD_STATUS[l.status] || [l.status, ''];
             return (
-              <li key={l.id}>
-                <button type="button" onClick={() => setOpenId(l.id)} className="grid w-full grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 px-4 py-3 text-left hover:bg-muted/50 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1.3fr)_110px_100px_110px]">
+              <li key={l.id} className="flex items-stretch">
+                {canFollow && (
+                  <label className="flex shrink-0 cursor-pointer items-center pl-4">
+                    <input type="checkbox" className="size-4 accent-primary" checked={picked.has(l.id)} onChange={() => toggle(l.id)} aria-label={`Select ${l.contact_name || l.contact_phone}`} />
+                  </label>
+                )}
+                <button type="button" onClick={() => setOpenId(l.id)} className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 px-4 py-3 text-left hover:bg-muted/50 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1.3fr)_110px_100px_110px]">
                   <span className="min-w-0">
                     <span className="block truncate font-bold">{l.contact_name || `+${l.contact_phone}`}</span>
                     <span className="block truncate text-xs text-muted-foreground">+{l.contact_phone}</span>
@@ -72,7 +107,9 @@ export default function LeadsPage() {
                   <span className="hidden flex-col items-end md:flex">
                     <span className={cn('rounded-full px-2 py-0.5 text-[11px] font-bold', tone)}>{label}</span>
                     <span className="text-[11px] text-muted-foreground">{formatDistanceToNow(new Date(l.last_activity_at), { addSuffix: true })}</span>
+                    {l.followup && <FollowupBadge f={l.followup} />}
                   </span>
+                  {l.followup && <span className="col-span-2 md:hidden"><FollowupBadge f={l.followup} /></span>}
                 </button>
               </li>
             );
@@ -80,7 +117,50 @@ export default function LeadsPage() {
         </ul>
       </div>
       <LeadSheet id={openId} onClose={() => setOpenId(null)} />
+      {dialog && <FollowupDialog leadIds={[...picked]} onClose={() => setDialog(false)} onDone={() => { setDialog(false); setPicked(new Set()); }} />}
     </>
+  );
+}
+
+function FollowupBadge({ f }) {
+  return (
+    <span className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-bold text-primary">
+      <ClockCountdown size={11} weight="bold" /> Follow-up {f.step}/{f.of} · {new Date(f.next_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}
+    </span>
+  );
+}
+
+/** Start the follow-up plan on the chosen enquiries; the days and templates can be changed for this time. */
+function FollowupDialog({ leadIds, onClose, onDone }) {
+  const qc = useQueryClient();
+  const { data } = useFollowupPlan();
+  const [steps, setSteps] = useState(null);
+  useEffect(() => { if (data && !steps) setSteps(data.plan.steps); }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const startIt = useMutation({
+    mutationFn: async () => (await api.post('/leads/followups', { lead_ids: leadIds, steps: steps.map((s) => ({ days: Number(s.days), template: s.template || null })) })).data,
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ['leads'] });
+      qc.invalidateQueries({ queryKey: ['followups'] });
+      if (r.started) toast.success(`Follow-ups started for ${r.started} ${r.started === 1 ? 'enquiry' : 'enquiries'}`);
+      if (r.skipped.length) toast.warning(`Not started for ${r.skipped.map((s) => `${s.name} (${s.reason})`).join(', ')}`);
+      onDone();
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Follow up {leadIds.length} {leadIds.length === 1 ? 'enquiry' : 'enquiries'}</DialogTitle>
+          <DialogDescription>Days are counted from now. {FOLLOWUP_RULES} Starting again replaces any follow-ups already waiting.</DialogDescription>
+        </DialogHeader>
+        {!steps ? <p className="text-sm text-muted-foreground">Loading…</p> : <StepsEditor steps={steps} onChange={setSteps} templates={data.templates} />}
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button onClick={() => startIt.mutate()} disabled={!steps || startIt.isPending || steps.some((s) => !s.template)}><ClockCountdown size={15} /> Start follow-ups</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

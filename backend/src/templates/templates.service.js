@@ -6,7 +6,7 @@ const graph = require('../whatsapp/graph');
 const { getForSending, brandOf } = require('../whatsapp/account.service');
 const { placeholders, VARIABLE_KEYS } = require('./render');
 
-const PURPOSES = ['booking_confirmation', 'advance_reminder', 'event_reminder', 'review_request', 'quote_followup', 'handover_alert', 'broadcast'];
+const PURPOSES = ['booking_confirmation', 'advance_reminder', 'event_reminder', 'review_request', 'quote_followup', 'enquiry_followup', 'handover_alert', 'broadcast'];
 const META_STATUS = { APPROVED: 'approved', PENDING: 'pending', REJECTED: 'rejected', PAUSED: 'paused', DISABLED: 'disabled', IN_APPEAL: 'pending', PENDING_DELETION: 'disabled', DELETED: 'disabled', LIMIT_EXCEEDED: 'paused' };
 
 /** Ready-made templates for BalloonsBuzz, submitted to Meta from the Templates page. */
@@ -32,6 +32,24 @@ const RECOMMENDED = [
   {
     name: 'bb_review_request', category: 'MARKETING', purpose: 'review_request', language: 'en',
     body: 'Hi {{1}}, thank you for celebrating with BalloonsBuzz 🎉 We hope you loved the decoration! Could you share a photo or a quick review? It helps us a lot 💕',
+    map: { 1: 'contact.first_name' },
+    examples: ['Kavya'],
+  },
+  {
+    name: 'bb_followup_1', category: 'MARKETING', purpose: 'enquiry_followup', language: 'en',
+    body: 'Hello {{1}}, this is BalloonsBuzz following up on your decoration enquiry. Would you like to go ahead, or shall we share a few more designs? Please reply here and we will be happy to help.',
+    map: { 1: 'contact.first_name' },
+    examples: ['Kavya'],
+  },
+  {
+    name: 'bb_followup_2', category: 'MARKETING', purpose: 'enquiry_followup', language: 'en',
+    body: 'Hello {{1}}, a gentle reminder from BalloonsBuzz about your decoration enquiry. Dates are filling up, so please reply here if you would like us to reserve your date.',
+    map: { 1: 'contact.first_name' },
+    examples: ['Kavya'],
+  },
+  {
+    name: 'bb_followup_3', category: 'MARKETING', purpose: 'enquiry_followup', language: 'en',
+    body: 'Hello {{1}}, this is our last follow-up from BalloonsBuzz on your decoration enquiry. If you still need a decoration, simply reply here and our team will assist you. Thank you.',
     map: { 1: 'contact.first_name' },
     examples: ['Kavya'],
   },

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { formatDistanceToNow } from 'date-fns';
 import { toast } from 'sonner';
-import { Lightning, ChatCircle, X } from '@phosphor-icons/react';
+import { Lightning, ChatCircle, X, ClockCountdown } from '@phosphor-icons/react';
 import { PageHeader } from '@/components/layout/AppLayout';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -13,6 +13,7 @@ import { api, errorMessage } from '@/lib/api';
 import { useAuth } from '@/hooks/useAuth';
 import { cn } from '@/lib/utils';
 import { useTemplates, PURPOSE_LABEL } from './TemplatesPage';
+import { useFollowupPlan, StepsEditor, FOLLOWUP_RULES } from './followupPlan';
 
 /** Plain-language description of each automation, and which template it needs. */
 const ABOUT = {
@@ -34,6 +35,7 @@ export default function FollowupsPage() {
   return (
     <>
       <PageHeader title="Follow-ups" description="Automatic messages: reminders, nudges and alerts. Each one goes out once per quote or booking, and nudges are cancelled when the customer replies first." />
+      <PlanCard canWrite={canWrite} />
       <div className="grid gap-3 lg:grid-cols-2">
         {autos.map((a) => <AutomationCard key={a.id} a={a} canWrite={canWrite} hasTemplate={ABOUT[a.trigger_type]?.purpose ? approved.has(ABOUT[a.trigger_type].purpose) : null} />)}
       </div>
@@ -99,6 +101,40 @@ function AutomationCard({ a, canWrite, hasTemplate }) {
   );
 }
 
+/** Enquiry follow-ups: which days and which templates. Started from Contacts & Leads, or automatically. */
+function PlanCard({ canWrite }) {
+  const qc = useQueryClient();
+  const { data } = useFollowupPlan();
+  const [steps, setSteps] = useState(null);
+  const [auto, setAuto] = useState(false);
+  useEffect(() => { if (data) { setSteps(data.plan.steps); setAuto(!!data.plan.auto_start); } }, [data]);
+  const save = useMutation({
+    mutationFn: async () => (await api.put('/followup-plan', { steps: steps.map((s) => ({ days: Number(s.days), template: s.template || null })), auto_start: auto })).data,
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['followup-plan'] }); toast.success('Follow-up plan saved'); },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  if (!steps) return null;
+  return (
+    <article className="mb-4 rounded-xl border bg-card p-4">
+      <div className="flex items-start gap-3">
+        <ClockCountdown size={20} className="mt-0.5 shrink-0 text-primary" weight="fill" />
+        <div className="min-w-0 flex-1">
+          <p className="font-bold">Enquiry follow-ups</p>
+          <p className="text-sm text-muted-foreground">
+            Choose the days and the WhatsApp template for each message. Start it on any enquiry from <Link to="/contacts" className="font-bold text-primary">Contacts & Leads</Link> (select them and click Follow up), or let it start by itself. {FOLLOWUP_RULES}
+          </p>
+        </div>
+      </div>
+      <div className="mt-3"><StepsEditor steps={steps} onChange={setSteps} templates={data.templates} disabled={!canWrite} /></div>
+      <label className="mt-3 flex items-center gap-2 text-sm">
+        <Switch checked={auto} disabled={!canWrite} onCheckedChange={setAuto} aria-label="Start follow-ups automatically" />
+        Start automatically when nobody has written in a chat for {steps[0]?.days || 1} {Number(steps[0]?.days) === 1 ? 'day' : 'days'} (open enquiries only)
+      </label>
+      {canWrite && <Button size="sm" className="mt-3" onClick={() => save.mutate()} disabled={save.isPending}>Save plan</Button>}
+    </article>
+  );
+}
+
 const TABS = [['pending', 'Waiting'], ['sent', 'Sent'], ['cancelled', 'Cancelled'], ['skipped', 'Skipped']];
 
 function Queue({ canWrite }) {
@@ -121,7 +157,7 @@ function Queue({ canWrite }) {
         {data.map((f) => (
           <li key={f.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5">
             <span className="min-w-0 flex-1">
-              <b>{f.contact_name || `+${f.contact_phone}`}</b> <span className="text-muted-foreground">· {f.automation_name || (f.kind === 'bot_scheduled' ? 'Bot follow-up' : f.kind)}{f.booking_code ? ` · ${f.booking_code}` : ''}</span>
+              <b>{f.contact_name || `+${f.contact_phone}`}</b> <span className="text-muted-foreground">· {f.automation_name || (f.kind === 'bot_scheduled' ? 'Bot follow-up' : f.kind === 'enquiry_followup' ? `Enquiry follow-up ${f.content?.step || ''} of ${f.content?.of || ''} · ${f.content?.template || ''}` : f.kind)}{f.booking_code ? ` · ${f.booking_code}` : ''}</span>
               {f.content?.text && <span className="block truncate text-xs text-muted-foreground">“{f.content.text}”</span>}
               {f.cancel_reason && <span className="block text-xs text-muted-foreground">{f.cancel_reason}</span>}
             </span>

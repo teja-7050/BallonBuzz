@@ -16,7 +16,9 @@ const LEAD_SELECT = `
   SELECT l.*, ct.name AS contact_name, ct.phone AS contact_phone, ct.opted_in AS contact_opted_in, o.name AS occasion_name, t.name AS theme_name, p.name AS package_name,
          u.full_name AS assigned_user_name, cv.handling_mode,
          (SELECT q.final_price FROM quotes q WHERE q.lead_id = l.id AND q.status IN ('issued','negotiating','accepted') ORDER BY q.created_at DESC LIMIT 1) AS latest_price,
-         (SELECT b.booking_code FROM bookings b WHERE b.lead_id = l.id AND b.status <> 'cancelled' ORDER BY b.created_at DESC LIMIT 1) AS booking_code
+         (SELECT b.booking_code FROM bookings b WHERE b.lead_id = l.id AND b.status <> 'cancelled' ORDER BY b.created_at DESC LIMIT 1) AS booking_code,
+         (SELECT json_build_object('next_at', f.scheduled_at, 'step', (f.content->>'step')::int, 'of', (f.content->>'of')::int)
+            FROM followups f WHERE f.lead_id = l.id AND f.kind = 'enquiry_followup' AND f.status = 'pending' ORDER BY f.scheduled_at LIMIT 1) AS followup
     FROM leads l JOIN contacts ct ON ct.id = l.contact_id
     LEFT JOIN occasions o ON o.id = l.occasion_id LEFT JOIN themes t ON t.id = l.theme_id LEFT JOIN packages p ON p.id = l.package_id
     LEFT JOIN users u ON u.id = l.assigned_user_id LEFT JOIN conversations cv ON cv.id = l.conversation_id`;
@@ -49,6 +51,29 @@ router.get('/', read, ah(async (req, res) => {
   byStatus.open = ['new', 'qualifying', 'quoted', 'negotiating'].reduce((s, k) => s + (byStatus[k] || 0), 0);
   byStatus.all = counts.reduce((s, c) => s + c.n, 0);
   res.json({ leads: rows, total, counts: byStatus });
+}));
+
+// ── follow-ups: start the plan on chosen enquiries, or stop it ──
+const followupPlan = require('../followups/plan.service');
+const leadIds = z.array(uuid).min(1).max(200);
+
+router.post('/followups', write, ah(async (req, res) => {
+  const b = parse(z.object({
+    lead_ids: leadIds,
+    steps: z.array(z.object({ days: z.coerce.number(), template: z.string().max(512).nullable().optional() }).strict()).min(1).max(5).optional(),
+  }).strict(), req.body);
+  const steps = b.steps || (await followupPlan.getPlan(req.user.tenantId)).steps;
+  const result = await followupPlan.start(req.user.tenantId, b.lead_ids, steps);
+  await audit.fromReq(req, { action: 'lead.followup_start', entityType: 'lead', entityId: b.lead_ids.length === 1 ? b.lead_ids[0] : null,
+    after: { lead_ids: b.lead_ids, steps, started: result.started, skipped: result.skipped.length } });
+  res.json(result);
+}));
+
+router.post('/followups/stop', write, ah(async (req, res) => {
+  const b = parse(z.object({ lead_ids: leadIds }).strict(), req.body);
+  const stopped = await followupPlan.stop(req.user.tenantId, b.lead_ids);
+  await audit.fromReq(req, { action: 'lead.followup_stop', entityType: 'lead', entityId: b.lead_ids.length === 1 ? b.lead_ids[0] : null, after: { lead_ids: b.lead_ids, stopped } });
+  res.json({ stopped });
 }));
 
 router.get('/:id', read, ah(async (req, res) => {

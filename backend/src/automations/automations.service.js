@@ -175,6 +175,13 @@ async function runDue({ tenantId = null } = {}) {
       result[a.key] = `error: ${err.message}`;
     }
   }
+  try {
+    // eslint-disable-next-line global-require
+    result.enquiry_followup = await require('../followups/plan.service').autoStartAll({ tenantId });
+  } catch (err) {
+    logger.error('enquiry follow-up start failed', { error: err.message });
+    result.enquiry_followup = `error: ${err.message}`;
+  }
   return result;
 }
 

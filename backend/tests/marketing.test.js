@@ -361,3 +361,120 @@ describe('automations and follow-ups', () => {
     expect((await owner.post(`/api/followups/${pending.id}/cancel`, {})).status).toBe(400);
   });
 });
+
+describe('enquiry follow-ups (days + templates)', () => {
+  const plan = require('../src/followups/plan.service');
+  const BODY = 'Hello {{1}}, this is BalloonsBuzz following up on your decoration enquiry.';
+  beforeAll(async () => {
+    for (const [name, st] of [['bb_followup_1', 'approved'], ['bb_followup_2', 'approved'], ['bb_followup_3', 'pending']]) {
+      await pool.query(
+        `INSERT INTO templates (tenant_id, whatsapp_account_id, name, language, category, status, components, purpose, variable_map)
+         VALUES ($1,$2,$3,'en','MARKETING',$4,$5,'enquiry_followup','{"1":"contact.first_name"}')
+         ON CONFLICT (whatsapp_account_id, name, language) DO UPDATE SET status = EXCLUDED.status`,
+        [tenantId, accountId, name, st, JSON.stringify([{ type: 'BODY', text: BODY }])]);
+    }
+  });
+  afterAll(async () => {
+    await pool.query(`UPDATE business_settings SET extra = extra - 'followup_plan' WHERE tenant_id = $1`, [tenantId]);
+  });
+  async function enquiry(name, status = 'qualifying') {
+    const c = await customer(name);
+    const { rows: [l] } = await pool.query(
+      `INSERT INTO leads (tenant_id, contact_id, conversation_id, status) VALUES ($1,$2,$3,$4) RETURNING id`, [tenantId, c.contact_id, c.conversation_id, status]);
+    return { ...c, lead_id: l.id };
+  }
+  const STEPS = [{ days: 1, template: 'bb_followup_1' }, { days: 3, template: 'bb_followup_2' }, { days: 7, template: 'bb_followup_3' }];
+  const sendNow = (leadId, step) => pool.query(
+    `UPDATE jobs SET run_at = now() WHERE name = 'send_followup' AND status = 'queued'
+        AND payload->>'followup_id' IN (SELECT id::text FROM followups WHERE lead_id = $1 AND (content->>'step')::int = $2)`, [leadId, step]);
+
+  test('messages go out between 10 am and 8 pm IST', () => {
+    const ist = (iso) => new Date(`${iso}+05:30`);
+    expect(plan.sendTime(ist('2026-12-10T14:00:00')).toISOString()).toBe(ist('2026-12-10T14:00:00').toISOString());
+    expect(plan.sendTime(ist('2026-12-10T21:30:00')).toISOString()).toBe(ist('2026-12-11T10:00:00').toISOString());
+    expect(plan.sendTime(ist('2026-12-10T06:00:00')).toISOString()).toBe(ist('2026-12-10T10:00:00').toISOString());
+  });
+
+  test('the plan is validated and saved', async () => {
+    const put = (body) => owner.put('/api/followup-plan', body);
+    expect((await put({ steps: [{ days: 3, template: 'bb_followup_1' }, { days: 2, template: 'bb_followup_2' }] })).status).toBe(400);
+    expect((await put({ steps: [{ days: 0, template: 'bb_followup_1' }] })).status).toBe(400);
+    expect((await put({ steps: [{ days: 1, template: 'no_such_template' }] })).status).toBe(400);
+    expect((await put({ steps: [{ days: 1, template: null }], auto_start: true })).status).toBe(400);
+    expect((await agent.put('/api/followup-plan', { steps: STEPS })).status).toBe(403);
+    expect((await put({ steps: STEPS })).status).toBe(200);
+    const got = (await owner.get('/api/followup-plan')).body;
+    expect(got.plan).toEqual({ steps: STEPS, auto_start: false });
+    expect(got.templates.map((t) => t.name)).toEqual(expect.arrayContaining(['bb_followup_1', 'bb_followup_3']));
+  });
+
+  test('started from Contacts & Leads: sent on the chosen days, stopped by a reply; booked enquiries are skipped', async () => {
+    const quiet = await enquiry('Quiet Kavya');
+    const booked = await enquiry('Booked Bina', 'won');
+    const r = await owner.post('/api/leads/followups', { lead_ids: [quiet.lead_id, booked.lead_id] });
+    expect(r.status).toBe(200);
+    expect(r.body.started).toBe(1);
+    expect(r.body.skipped).toEqual([expect.objectContaining({ lead_id: booked.lead_id, reason: 'already booked' })]);
+    const { rows: fs } = await pool.query(`SELECT scheduled_at, content FROM followups WHERE lead_id = $1 ORDER BY scheduled_at`, [quiet.lead_id]);
+    expect(fs.map((f) => f.content.days)).toEqual([1, 3, 7]);
+    for (const f of fs) {
+      const h = new Date(new Date(f.scheduled_at).getTime() + 330 * 60_000).getUTCHours();
+      expect(h >= 10 && h < 20).toBe(true);
+    }
+    expect(new Date(fs[0].scheduled_at).getTime()).toBeGreaterThan(Date.now() + 20 * 3600_000);
+    const listed = (await owner.get('/api/leads?status=open&limit=200')).body.leads.find((l) => l.id === quiet.lead_id);
+    expect(listed.followup).toMatchObject({ step: 1, of: 3 });
+
+    await sendNow(quiet.lead_id, 1);
+    await drain();
+    const first = await one(`SELECT f.status, m.message_type, m.body FROM followups f JOIN messages m ON m.id = f.message_id WHERE f.lead_id = $1 AND (f.content->>'step')::int = 1`, [quiet.lead_id]);
+    expect(first).toMatchObject({ status: 'sent', message_type: 'template' });
+    expect(first.body).toMatch(/^Hello Quiet, this is BalloonsBuzz/);
+    const sent = graph.requests.find((q) => q.body?.type === 'template');
+    expect(sent.body.template).toMatchObject({ name: 'bb_followup_1' });
+
+    await say(quiet, 'Yes, still interested');
+    const rest = await pool.query(`SELECT status, cancel_reason FROM followups WHERE lead_id = $1 AND (content->>'step')::int > 1`, [quiet.lead_id]);
+    expect(rest.rows).toEqual([{ status: 'cancelled', cancel_reason: 'customer replied' }, { status: 'cancelled', cancel_reason: 'customer replied' }]);
+  });
+
+  test('a template not yet approved, or an enquiry booked meanwhile, is skipped; Stop cancels what is waiting', async () => {
+    const a = await enquiry('Pending Tpl');
+    await owner.post('/api/leads/followups', { lead_ids: [a.lead_id], steps: [{ days: 1, template: 'bb_followup_3' }, { days: 2, template: 'bb_followup_1' }] });
+    await sendNow(a.lead_id, 1);
+    await drain();
+    expect(await one(`SELECT status, cancel_reason FROM followups WHERE lead_id = $1 AND (content->>'step')::int = 1`, [a.lead_id]))
+      .toEqual({ status: 'skipped', cancel_reason: 'template "bb_followup_3" is not approved for this number yet' });
+    await pool.query(`UPDATE leads SET status = 'won' WHERE id = $1`, [a.lead_id]);
+    await sendNow(a.lead_id, 2);
+    await drain();
+    expect(await one(`SELECT status, cancel_reason FROM followups WHERE lead_id = $1 AND (content->>'step')::int = 2`, [a.lead_id]))
+      .toEqual({ status: 'skipped', cancel_reason: 'enquiry booked' });
+
+    const b = await enquiry('Stop Me');
+    await owner.post('/api/leads/followups', { lead_ids: [b.lead_id] });
+    const stop = await owner.post('/api/leads/followups/stop', { lead_ids: [b.lead_id] });
+    expect(stop.body).toEqual({ stopped: 3 });
+    expect(await one(`SELECT count(*)::int AS n FROM followups WHERE lead_id = $1 AND status = 'pending'`, [b.lead_id])).toEqual({ n: 0 });
+    expect((await agent.post('/api/leads/followups', { lead_ids: [b.lead_id] })).status).toBe(200);   // agents can follow up their leads
+  });
+
+  test('automatic start: once per quiet spell, first message right away', async () => {
+    await owner.put('/api/followup-plan', { steps: STEPS.slice(0, 2), auto_start: true });
+    const q = await enquiry('Auto Arjun');
+    const fresh = await enquiry('Fresh Farah');
+    await pool.query(`UPDATE conversations SET last_message_at = now() - interval '25 hours', last_inbound_at = now() - interval '25 hours' WHERE id = $1`, [q.conversation_id]);
+    await pool.query(`UPDATE followups SET created_at = now() - interval '2 days' WHERE lead_id = $1`, [q.lead_id]);
+    await automations.runDue({ tenantId });
+    await automations.runDue({ tenantId });
+    const { rows } = await pool.query(`SELECT scheduled_at, content FROM followups WHERE lead_id = $1 ORDER BY scheduled_at`, [q.lead_id]);
+    expect(rows.map((r) => r.content.step)).toEqual([1, 2]);
+    expect(new Date(rows[0].scheduled_at).getTime()).toBeLessThan(Date.now() + 15 * 3600_000);   // now, or 10 am if it is night
+    expect(await one(`SELECT count(*)::int AS n FROM followups WHERE lead_id = $1`, [fresh.lead_id])).toEqual({ n: 0 });
+    // after our message the chat is "active" again, but the same quiet spell never restarts the plan
+    await pool.query(`UPDATE conversations SET last_message_at = now() - interval '25 hours' WHERE id = $1`, [q.conversation_id]);
+    await automations.runDue({ tenantId });
+    expect(await one(`SELECT count(*)::int AS n FROM followups WHERE lead_id = $1`, [q.lead_id])).toEqual({ n: 2 });
+    await owner.put('/api/followup-plan', { steps: STEPS, auto_start: false });
+  });
+});

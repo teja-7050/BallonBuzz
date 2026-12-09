@@ -18,7 +18,7 @@ const STATUS = {
 };
 export const PURPOSE_LABEL = {
   booking_confirmation: 'Booking confirmation', advance_reminder: 'Advance reminder', event_reminder: 'Event reminder (day before)',
-  review_request: 'Review request', quote_followup: 'Quote follow-up', handover_alert: 'Team alert (chat needs a person)', broadcast: 'Broadcasts / offers',
+  review_request: 'Review request', quote_followup: 'Quote follow-up', enquiry_followup: 'Enquiry follow-up', handover_alert: 'Team alert (chat needs a person)', broadcast: 'Broadcasts / offers',
 };
 
 export function useTemplates() {

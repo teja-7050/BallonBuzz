@@ -155,6 +155,27 @@ router.post('/broadcasts/:id/retry-failed', can('broadcasts:write'), ah(async (r
 // ── automations & follow-ups ────────────────────────────────────
 router.get('/automations', can('automations:read'), ah(async (req, res) => res.json({ automations: await automations.list(req.user.tenantId) })));
 
+// ── enquiry follow-up plan (days + templates) ───────────────────
+const followupPlan = require('../followups/plan.service');
+
+router.get('/followup-plan', can('automations:read'), ah(async (req, res) => {
+  const { rows } = await query(
+    `SELECT DISTINCT ON (name) name, status, category, purpose, components FROM templates WHERE tenant_id = $1
+      ORDER BY name, (status = 'approved') DESC`, [req.user.tenantId]);
+  res.json({ plan: await followupPlan.getPlan(req.user.tenantId), templates: rows });
+}));
+
+router.put('/followup-plan', can('automations:write'), ah(async (req, res) => {
+  const b = parse(z.object({
+    steps: z.array(z.object({ days: z.coerce.number(), template: z.string().max(512).nullable().optional() }).strict()).min(1).max(5),
+    auto_start: z.boolean().optional(),
+  }).strict(), req.body);
+  const before = await followupPlan.getPlan(req.user.tenantId);
+  const plan = await followupPlan.savePlan(req.user.tenantId, b);
+  await audit.fromReq(req, { action: 'followup_plan.update', entityType: 'business_settings', entityId: null, before, after: plan });
+  res.json({ plan });
+}));
+
 router.patch('/automations/:id', can('automations:write'), ah(async (req, res) => {
   const id = parse(uuid, req.params.id);
   const b = parse(z.object({
