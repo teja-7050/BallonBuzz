@@ -111,7 +111,8 @@ function EditDialog({ b, onClose, onSave, saving }) {
           <div className="grid grid-cols-3 gap-2">
             <Field id="bd-day" label="Day"><Input id="bd-day" type="number" min={1} max={31} value={f.birth_day} onChange={set('birth_day')} /></Field>
             <Field id="bd-month" label="Month">
-              <NativeSelect id="bd-month" value={f.birth_month} onChange={set('birth_month')}>{MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</NativeSelect>
+              <NativeSelect id="bd-month" value={String(f.birth_month)} onChange={(v) => setF((x) => ({ ...x, birth_month: v || x.birth_month }))}
+                options={MONTHS.map((m, i) => [String(i + 1), m])} />
             </Field>
             <Field id="bd-age" label={`Age in ${b.first_year}`}><Input id="bd-age" type="number" min={0} max={120} value={f.age_then} onChange={set('age_then')} /></Field>
           </div>

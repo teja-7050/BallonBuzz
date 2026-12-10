@@ -74,8 +74,9 @@ async function sendFollowupJob({ followup_id: id }) {
     const render = require('../templates/render');
     const { OPEN } = require('../followups/plan.service');
     const { rows: [x] } = await query(
-      `SELECT l.status, ct.opted_in, ct.name, ct.phone, cv.whatsapp_account_id
-         FROM followups f JOIN contacts ct ON ct.id = f.contact_id LEFT JOIN leads l ON l.id = f.lead_id LEFT JOIN conversations cv ON cv.id = f.conversation_id
+      `SELECT l.status, l.event_date, o.name AS occasion, ct.opted_in, ct.name, ct.phone, cv.whatsapp_account_id
+         FROM followups f JOIN contacts ct ON ct.id = f.contact_id LEFT JOIN leads l ON l.id = f.lead_id
+         LEFT JOIN occasions o ON o.id = l.occasion_id LEFT JOIN conversations cv ON cv.id = f.conversation_id
         WHERE f.id = $1`, [id]);
     if (f.is_sandbox) return skip('skipped', 'test chat');
     // Campaign paused: hold the message (it stays waiting; Resume sends it).
@@ -91,7 +92,7 @@ async function sendFollowupJob({ followup_id: id }) {
         ORDER BY updated_at DESC LIMIT 1`, [f.tenant_id, f.content.template, x.whatsapp_account_id]);
     if (!tpl) return skip('skipped', `template "${f.content.template}" is not approved for this number yet`);
     const { rows: [biz] } = await query(`SELECT business_name, upi_vpa, upi_payee_name FROM business_settings WHERE tenant_id = $1`, [f.tenant_id]);
-    const vals = render.values({ contact: { name: x.name, phone: x.phone }, business: biz || {} });
+    const vals = render.values({ contact: { name: x.name, phone: x.phone }, business: biz || {}, lead: { occasion: x.occasion, event_date: x.event_date } });
     const { content, missing } = render.buildContent(tpl, vals);
     if (missing.length) return skip('skipped', `template ${tpl.name} has unmapped or empty fields: ${missing.join(', ')}`);
     const msg = await enqueueMessage({ tenantId: f.tenant_id, conversationId: f.conversation_id, type: 'template', senderType: 'system',

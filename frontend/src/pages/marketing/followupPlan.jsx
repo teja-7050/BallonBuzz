@@ -50,11 +50,9 @@ export function StepsEditor({ steps, onChange, templates = [], disabled, mode = 
               <span>{before
                 ? (Number(s[key]) === 0 ? 'days before = on the birthday, send' : `${Number(s[key]) === 1 ? 'day' : 'days'} before the birthday, send`)
                 : `${Number(s[key]) === 1 ? 'day' : 'days'}, send`}</span>
-              <NativeSelect value={s.template || ''} disabled={disabled} onChange={(e) => setStep(i, { template: e.target.value || null })}
-                className="min-w-52 flex-1" aria-label={`Message ${i + 1} template`}>
-                <option value="">Choose a template…</option>
-                {templates.map((x) => <option key={x.name} value={x.name}>{x.name} ({STATUS[x.status] || x.status})</option>)}
-              </NativeSelect>
+              <NativeSelect value={s.template || ''} disabled={disabled} onChange={(v) => setStep(i, { template: v || null })}
+                className="min-w-52 flex-1" aria-label={`Message ${i + 1} template`} placeholder="Choose a template…"
+                options={templates.map((x) => [x.name, `${x.name} (${STATUS[x.status] || x.status})`])} />
               {steps.length > 1 && !disabled && (
                 <Button size="icon-sm" variant="ghost" aria-label={`Remove message ${i + 1}`} onClick={() => onChange(steps.filter((_, j) => j !== i))}><Trash size={15} /></Button>
               )}

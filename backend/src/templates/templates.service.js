@@ -57,6 +57,27 @@ const RECOMMENDED = [
     buttons: ['Yes, interested', 'Not interested'],
   },
   {
+    name: 'bb_enquiry_update_1', category: 'UTILITY', purpose: 'enquiry_followup', language: 'en',
+    body: 'Hello {{1}}, this is an update on your decoration request with BalloonsBuzz.\n\nOccasion: {{2}}\nEvent date: {{3}}\nStatus: Waiting for your reply\n\nPlease reply here to continue with your request, or tap Not interested to close it.',
+    map: { 1: 'contact.first_name', 2: 'lead.occasion', 3: 'lead.event_date' },
+    examples: ['Kavya', 'Birthday', '20 Dec 2026'],
+    buttons: ['Continue request', 'Not interested'],
+  },
+  {
+    name: 'bb_enquiry_update_2', category: 'UTILITY', purpose: 'enquiry_followup', language: 'en',
+    body: 'Hello {{1}}, your decoration request with BalloonsBuzz is still open.\n\nOccasion: {{2}}\nEvent date: {{3}}\nStatus: Waiting for your reply\n\nIf anything has changed, such as the date or venue, reply here and we will update your request. Tap Not interested to close it.',
+    map: { 1: 'contact.first_name', 2: 'lead.occasion', 3: 'lead.event_date' },
+    examples: ['Kavya', 'Birthday', '20 Dec 2026'],
+    buttons: ['Continue request', 'Not interested'],
+  },
+  {
+    name: 'bb_enquiry_update_3', category: 'UTILITY', purpose: 'enquiry_followup', language: 'en',
+    body: 'Hello {{1}}, this is the last update on your decoration request with BalloonsBuzz.\n\nOccasion: {{2}}\nEvent date: {{3}}\nStatus: No reply received\n\nWe will not send further updates on this request. If you still need it, reply here and our team will continue.',
+    map: { 1: 'contact.first_name', 2: 'lead.occasion', 3: 'lead.event_date' },
+    examples: ['Kavya', 'Birthday', '20 Dec 2026'],
+    buttons: ['Continue request', 'Not interested'],
+  },
+  {
     name: 'bb_bday_reminder_1', category: 'MARKETING', purpose: 'birthday_drip', language: 'en',
     body: 'Hello {{1}}, last year you contacted BalloonsBuzz for a birthday celebration around this time. As the birthday is coming up again, we would be glad to help with this year\'s decoration. Reply here to see our latest designs.',
     map: { 1: 'contact.first_name' },

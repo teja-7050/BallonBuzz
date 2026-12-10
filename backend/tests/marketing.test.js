@@ -438,6 +438,25 @@ describe('enquiry follow-ups (days + templates)', () => {
     expect(rest.rows).toEqual([{ status: 'cancelled', cancel_reason: 'customer replied' }, { status: 'cancelled', cancel_reason: 'customer replied' }]);
   });
 
+  test('a Utility enquiry update quotes the occasion and event date, with fallbacks when they are missing', async () => {
+    const body = 'Hello {{1}}, this is an update on your decoration request.\nOccasion: {{2}}\nEvent date: {{3}}';
+    await pool.query(
+      `INSERT INTO templates (tenant_id, whatsapp_account_id, name, language, category, status, components, purpose, variable_map)
+       VALUES ($1,$2,'bb_enquiry_update_1','en','UTILITY','approved',$3,'enquiry_followup','{"1":"contact.first_name","2":"lead.occasion","3":"lead.event_date"}')
+       ON CONFLICT (whatsapp_account_id, name, language) DO NOTHING`, [tenantId, accountId, JSON.stringify([{ type: 'BODY', text: body }])]);
+    const { id: occ } = await one(`SELECT id FROM occasions WHERE tenant_id = $1 AND name = 'Birthday'`, [tenantId]);
+    const dated = await enquiry('Dated Divya');
+    await pool.query(`UPDATE leads SET occasion_id = $2, event_date = '2027-01-20' WHERE id = $1`, [dated.lead_id, occ]);
+    const vague = await enquiry('Vague Varun');
+    expect((await owner.post('/api/leads/followups', { lead_ids: [dated.lead_id, vague.lead_id], steps: [{ days: 1, template: 'bb_enquiry_update_1' }] })).status).toBe(200);
+    await sendNow(dated.lead_id, 1);
+    await sendNow(vague.lead_id, 1);
+    await drain();
+    const sentBody = async (leadId) => (await one(`SELECT m.body FROM followups f JOIN messages m ON m.id = f.message_id WHERE f.lead_id = $1`, [leadId])).body;
+    expect(await sentBody(dated.lead_id)).toBe('Hello Dated, this is an update on your decoration request.\nOccasion: Birthday\nEvent date: 20 Jan 2027');
+    expect(await sentBody(vague.lead_id)).toBe('Hello Vague, this is an update on your decoration request.\nOccasion: Not shared yet\nEvent date: Not confirmed yet');
+  });
+
   test('a template not yet approved, or an enquiry booked meanwhile, is skipped; Stop cancels what is waiting', async () => {
     const a = await enquiry('Pending Tpl');
     await owner.post('/api/leads/followups', { lead_ids: [a.lead_id], steps: [{ days: 1, template: 'bb_followup_3' }, { days: 2, template: 'bb_followup_1' }] });

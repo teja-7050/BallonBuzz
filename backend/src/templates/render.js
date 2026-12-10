@@ -8,6 +8,8 @@ const VARIABLES = [
   ['contact.first_name', 'Customer first name', 'Kavya'],
   ['contact.phone', 'Customer phone', '+91 90000 00001'],
   ['handover.reason', 'Why a person is needed', 'Customer asked for a person'],
+  ['lead.occasion', 'Enquiry occasion', 'Birthday'],
+  ['lead.event_date', 'Enquiry event date', '20 Dec 2026'],
   ['business.name', 'Business name', 'BalloonsBuzz'],
   ['booking.code', 'Booking code', 'BB-1001'],
   ['booking.event_date', 'Event date', '20 Dec 2026'],
@@ -36,13 +38,16 @@ function prettyTime(t) {
 }
 
 /** Values for every variable we know, from whatever context is available. */
-function values({ contact = {}, booking = null, business = {}, handover = null } = {}) {
+function values({ contact = {}, booking = null, business = {}, handover = null, lead = null } = {}) {
   const name = contact.name || '';
   const v = {
     'contact.name': name || 'there',
     'contact.first_name': name ? name.split(/\s+/)[0] : 'there',
     'contact.phone': contact.phone ? `+${contact.phone}` : '',
     'handover.reason': handover?.reason || '',
+    // Never blank, so an enquiry update can always go out: Meta rejects empty template fields.
+    'lead.occasion': lead?.occasion || 'Not shared yet',
+    'lead.event_date': lead?.event_date ? prettyDate(lead.event_date) : 'Not confirmed yet',
     'business.name': business.business_name || 'BalloonsBuzz',
     'payment.upi_id': business.upi_vpa || '',
   };
