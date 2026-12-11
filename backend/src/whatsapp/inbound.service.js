@@ -110,12 +110,19 @@ async function handleInboundMessage(ev) {
   // A reply within 72h of a broadcast counts as a broadcast reply.
   await require('../broadcasts/broadcasts.service').noteReply(stored.contactId);
 
+  const flows = require('../flows/engine');
   // STOP / START: marketing opt-out (WhatsApp policy). No AI reply to these.
-  if (n.message_type === 'text' && await handleOptOut(route.tenantId, stored, n.body)) return;
+  if (n.message_type === 'text' && await handleOptOut(route.tenantId, stored, n.body)) {
+    await flows.stopFor(stored.conversationId, 'The customer replied STOP');
+    return;
+  }
 
   // "Not interested" (the button on follow-up and birthday templates, or typed): stop the reminders.
   if (['text', 'button', 'interactive'].includes(n.message_type)
-    && await require('../followups/not-interested').handleNotInterested(route.tenantId, stored, n.body)) return;
+    && await require('../followups/not-interested').handleNotInterested(route.tenantId, stored, n.body)) {
+    await flows.stopFor(stored.conversationId, 'The customer said "Not interested"');
+    return;
+  }
 
   // The team's own alert phones: never answered by the bot.
   const { rows: [staff] } = await query(
@@ -127,13 +134,27 @@ async function handleInboundMessage(ev) {
     handedOver = await maybeKeywordHandover(route.tenantId, stored.conversationId, n.body);
     // "I am not interested anymore" closes the enquiry; "please don't message" also silences the bot.
     const lost = handedOver ? null : await maybeKeywordLost(route.tenantId, stored.conversationId, n.body);
-    if (lost?.kind === 'do_not_message') return;
+    if (lost?.kind === 'do_not_message') {
+      await flows.stopFor(stored.conversationId, 'The customer asked not to be messaged');
+      return;
+    }
   }
+  if (handedOver) {
+    await flows.stopFor(stored.conversationId, 'The customer asked for a person');
+    return;
+  }
+  if (n.message_type === 'reaction') return;
+
+  // A flow running in this chat answers (or a keyword / first message / template button starts one).
+  const flow = await flows.handleInbound({
+    tenantId: route.tenantId, conversationId: stored.conversationId, contactId: stored.contactId,
+    type: n.message_type, text: n.body, payload: n.payload,
+  });
+  if (flow.consumed && !flow.aiNow) return;
+
   // The AI answers after a short pause (several quick messages are answered together).
   // The job re-checks bot mode, so a takeover in the meantime silences it.
-  if (!handedOver && n.message_type !== 'reaction') {
-    await scheduleAiReply({ tenantId: route.tenantId, conversationId: stored.conversationId, messageId: stored.messageId });
-  }
+  await scheduleAiReply({ tenantId: route.tenantId, conversationId: stored.conversationId, messageId: stored.messageId });
 }
 
 const STOP_RE = /^\s*(stop|unsubscribe|stop all|opt ?out)\s*[.!]*\s*$/i;

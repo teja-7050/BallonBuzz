@@ -154,7 +154,7 @@ function ChatPane({ state, mode, pending, sending, onSend, onResume }) {
             Say hi like a customer would, e.g. “Hi, need decoration for my daughter’s 1st birthday, Barbie theme, budget 8k”.
           </p>
         )}
-        {msgs.map((m) => <Bubble key={m.id} m={m} />)}
+        {msgs.map((m) => <Bubble key={m.id} m={m} onTap={pending ? null : (t) => onSend({ text: t })} />)}
         {/* what the tester just sent, shown at once (the server answers after the AI has replied) */}
         {sending && (
           <Bubble m={{ id: 'sending', direction: 'inbound', sender_type: 'customer', created_at: new Date().toISOString(),
@@ -190,7 +190,7 @@ function ChatPane({ state, mode, pending, sending, onSend, onResume }) {
   );
 }
 
-function Bubble({ m }) {
+function Bubble({ m, onTap }) {
   if (m.is_internal_note) {
     return <p className="mx-auto my-2 max-w-md rounded-lg bg-amber-100 px-3 py-1.5 text-center text-xs font-bold whitespace-pre-line text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">{m.body}</p>;
   }
@@ -208,7 +208,18 @@ function Bubble({ m }) {
             <p className="mt-1 border-t pt-1 text-center text-sm font-bold text-[#027eb5]">📍 Send location</p>
           </>
         ) : m.message_type !== 'location' && m.body && <p className="whitespace-pre-line">{m.body}</p>}
-        <p className="mt-0.5 text-right text-[10px] text-[#667781] dark:text-[#8696a0]">{m.sender_type === 'system' ? 'auto · ' : ''}{time}</p>
+        {m.payload?.options?.length > 0 && (
+          <div className="mt-1.5 space-y-1 border-t pt-1.5">
+            {m.payload.list_button && <p className="text-center text-xs font-bold text-[#027eb5]">☰ {m.payload.list_button}</p>}
+            {m.payload.options.map((o) => (
+              <button key={o} type="button" disabled={!onTap} onClick={() => onTap?.(o)}
+                className="block w-full rounded-md bg-[#f0f2f5] px-2 py-1 text-center text-sm font-bold text-[#027eb5] hover:bg-[#e4e7eb] disabled:opacity-60 dark:bg-[#2a3942] dark:text-[#53bdeb]">
+                {!m.payload.list_button && <span aria-hidden="true">↩ </span>}{o}
+              </button>
+            ))}
+          </div>
+        )}
+        <p className="mt-0.5 text-right text-[10px] text-[#667781] dark:text-[#8696a0]">{m.payload?.flow ? 'flow · ' : m.sender_type === 'system' ? 'auto · ' : ''}{time}</p>
       </div>
     </div>
   );

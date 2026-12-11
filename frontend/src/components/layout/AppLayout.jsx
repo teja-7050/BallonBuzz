@@ -12,18 +12,26 @@ export default function AppLayout() {
     try { return localStorage.getItem(COLLAPSE_KEY) === '1'; } catch { return false; }
   });
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // The flow editor needs the width for its canvas: the menu shows as icons there unless opened,
+  // without changing the saved preference for other pages.
+  const [editorMenuOpen, setEditorMenuOpen] = useState(false);
   const { pathname } = useLocation();
-  const fullBleed = pathname.startsWith('/inbox');
+  const inFlowEditor = /^\/flows\/[^/]+/.test(pathname);
+  const fullBleed = pathname.startsWith('/inbox') || inFlowEditor;
+  const narrow = inFlowEditor ? !editorMenuOpen : collapsed;
   useRealtime(true);
 
-  const toggleCollapse = () => setCollapsed((c) => {
-    try { localStorage.setItem(COLLAPSE_KEY, c ? '0' : '1'); } catch { /* ignore */ }
-    return !c;
-  });
+  const toggleCollapse = () => {
+    if (inFlowEditor) return setEditorMenuOpen((o) => !o);
+    setCollapsed((c) => {
+      try { localStorage.setItem(COLLAPSE_KEY, c ? '0' : '1'); } catch { /* ignore */ }
+      return !c;
+    });
+  };
 
   return (
     <div className="min-h-full">
-      <Sidebar collapsed={collapsed} onToggleCollapse={toggleCollapse} drawerOpen={drawerOpen} onCloseDrawer={() => setDrawerOpen(false)} />
+      <Sidebar collapsed={narrow} onToggleCollapse={toggleCollapse} drawerOpen={drawerOpen} onCloseDrawer={() => setDrawerOpen(false)} />
 
       {/* mobile top bar */}
       <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b bg-background/90 px-4 backdrop-blur lg:hidden">
@@ -33,7 +41,7 @@ export default function AppLayout() {
         <img src="/brand/logo.png" alt="BalloonsBuzz" className="h-8 w-auto" />
       </header>
 
-      <main className={cn('transition-[padding] duration-200', collapsed ? 'lg:pl-[72px]' : 'lg:pl-64')}>
+      <main className={cn('transition-[padding] duration-200', narrow ? 'lg:pl-[72px]' : 'lg:pl-64')}>
         {fullBleed ? <Outlet /> : (
           <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:py-8">
             <Outlet />

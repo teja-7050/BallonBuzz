@@ -19,7 +19,8 @@ function insideWindow(lastInboundAt, now = Date.now()) {
 
 /**
  * Queue a message to an existing conversation.
- * @param {object} p { tenantId, conversationId, type, content, senderType:'bot'|'agent'|'system', senderUserId, replyToMessageId, aiRunId, galleryItemId, delayMs }
+ * @param {object} p { tenantId, conversationId, type, content, senderType:'bot'|'agent'|'system', senderUserId, replyToMessageId, aiRunId, galleryItemId, delayMs,
+ *   extra (more keys stored in the message payload, e.g. { flow }) }
  */
 async function enqueueMessage(p, db) {
   const run = async (c) => {
@@ -30,7 +31,7 @@ async function enqueueMessage(p, db) {
         WHERE cv.id = $1 AND cv.tenant_id = $2`, [p.conversationId, p.tenantId]);
     const conv = rows[0];
     if (!conv) throw notFound('Conversation not found');
-    if (p.type !== 'template' && !conv.window_open) {   // computed by the DB clock
+    if (p.type !== 'template' && !conv.window_open && !conv.is_sandbox) {   // computed by the DB clock; test chats never reach Meta
       throw conflict('The 24-hour reply window is closed: the customer has not messaged in the last 24 hours. Send an approved template instead.',
         { code: 'outside_24h_window', last_inbound_at: conv.last_inbound_at });
     }
@@ -43,7 +44,7 @@ async function enqueueMessage(p, db) {
        VALUES ($1,$2,$3,'outbound',$4,$5,$6,$7,$8,$9,$10,$11,$12,
                CASE WHEN $13 THEN 'sandbox.' || gen_random_uuid() END, CASE WHEN $13 THEN now() END) RETURNING *`,
       [p.tenantId, conv.id, conv.contact_id, p.senderType, p.senderUserId || null, shape.message_type, shape.body,
-        JSON.stringify({ send: { type: p.type, content: p.content } }), p.replyToMessageId || null,
+        JSON.stringify({ send: { type: p.type, content: p.content }, ...(p.extra || {}) }), p.replyToMessageId || null,
         conv.is_sandbox ? 'sent' : 'queued', p.aiRunId || null, p.galleryItemId || null, conv.is_sandbox]);
     await c.query(
       `UPDATE conversations SET last_message_at = now(), last_message_preview = $2, last_message_direction = 'outbound' WHERE id = $1`,

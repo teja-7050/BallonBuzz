@@ -4,6 +4,7 @@ import { X, CalendarCheck } from '@phosphor-icons/react';
 import { inr } from '@/lib/money';
 import { STATUS_META, fmtDate } from '@/pages/bookings/useBookings';
 import TagsEditor from '@/components/TagsEditor';
+import ChatFlow from './ChatFlow';
 import { useAuth } from '@/hooks/useAuth';
 import { useConversation, useConvAction, useTeam } from './useInbox';
 import { displayName, formatPhone, windowLeft } from './format';
@@ -72,6 +73,8 @@ export default function DetailsPanel({ id, onClose }) {
         <TagsEditor contactId={conv.contact_id} canWrite={can('contacts:write')} />
         {conv.contact_opted_in === false && <p className="mt-1.5 text-xs text-muted-foreground">Replied STOP: not included in broadcasts.</p>}
       </section>
+
+      {can('automations:read') || can('inbox:write') ? <ChatFlow conversationId={id} /> : null}
 
       <EventDetails lead={conv.lead} bookings={conv.bookings || []} />
 

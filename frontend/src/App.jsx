@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import AppLayout from '@/components/layout/AppLayout';
@@ -18,6 +19,10 @@ import BroadcastsPage from '@/pages/marketing/BroadcastsPage';
 import FollowupsPage from '@/pages/marketing/FollowupsPage';
 import BirthdaysPage from '@/pages/marketing/BirthdaysPage';
 import DripsPage from '@/pages/marketing/DripsPage';
+import FlowsPage from '@/pages/flows/FlowsPage';
+
+// The canvas library is large: load the editor only when it is opened.
+const FlowEditorPage = lazy(() => import('@/pages/flows/FlowEditorPage'));
 import DashboardPage from '@/pages/analytics/DashboardPage';
 import AnalyticsPage from '@/pages/analytics/AnalyticsPage';
 import UsersPage from '@/pages/admin/UsersPage';
@@ -71,6 +76,8 @@ export default function App() {
           <Route path="/broadcasts" element={<RequirePermission permission="broadcasts:read"><BroadcastsPage /></RequirePermission>} />
           <Route path="/followups" element={<RequirePermission permission="automations:read"><FollowupsPage /></RequirePermission>} />
           <Route path="/drips" element={<RequirePermission permission="automations:read"><DripsPage /></RequirePermission>} />
+          <Route path="/flows" element={<RequirePermission permission="automations:read"><FlowsPage /></RequirePermission>} />
+          <Route path="/flows/:id" element={<RequirePermission permission="automations:read"><Suspense fallback={<p className="p-8 text-sm text-muted-foreground">Loading editor…</p>}><FlowEditorPage /></Suspense></RequirePermission>} />
           <Route path="/birthdays" element={<RequirePermission permission="leads:read"><BirthdaysPage /></RequirePermission>} />
           <Route path="/bookings" element={<RequirePermission permission="bookings:read"><BookingsPage /></RequirePermission>} />
           <Route path="/contacts" element={<RequirePermission permission="leads:read"><LeadsPage /></RequirePermission>} />

@@ -53,6 +53,7 @@ function createApp(opts = {}) {
   app.use('/api/bookings', requireAuth, require('./routes/bookings.routes'));
   app.use('/api/leads', requireAuth, require('./routes/leads.routes'));
   app.use('/api/birthdays', requireAuth, require('./routes/birthdays.routes'));
+  app.use('/api/flows', requireAuth, require('./routes/flows.routes'));
   app.use('/api', requireAuth, require('./routes/marketing.routes'));
   app.use('/api', requireAuth, require('./routes/analytics.routes'));
   app.use('/api', requireAuth, require('./routes/admin.routes'));

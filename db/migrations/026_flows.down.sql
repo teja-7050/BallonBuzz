@@ -1,0 +1,3 @@
+DROP TABLE IF EXISTS flow_run_events;
+DROP TABLE IF EXISTS flow_runs;
+DROP TABLE IF EXISTS flows;

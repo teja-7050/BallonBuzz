@@ -1,7 +1,7 @@
 // Sidebar structure (Whapter-style sections). `milestone` marks screens not built yet.
 import {
   SquaresFour, Tray, AddressBook, CalendarCheck, Images, CurrencyInr, Robot, Wrench,
-  ChatTeardropText, ChatsCircle, Megaphone, ClockCountdown, Cake, Drop, ChartLineUp, Users, ClipboardText, GearSix, WhatsappLogo,
+  ChatTeardropText, ChatsCircle, Megaphone, ClockCountdown, Cake, Drop, FlowArrow, ChartLineUp, Users, ClipboardText, GearSix, WhatsappLogo,
 } from '@phosphor-icons/react';
 
 export const NAV_SECTIONS = [
@@ -28,6 +28,7 @@ export const NAV_SECTIONS = [
     { to: '/followups', label: 'Follow-ups', icon: ClockCountdown, permission: 'automations:read' },
     { to: '/birthdays', label: 'Birthdays', icon: Cake, permission: 'leads:read' },
     { to: '/drips', label: 'Drip campaigns', icon: Drop, permission: 'automations:read' },
+    { to: '/flows', label: 'Flows', icon: FlowArrow, permission: 'automations:read' },
   ] },
   { label: 'INSIGHTS', items: [
     { to: '/analytics', label: 'Analytics', icon: ChartLineUp, permission: 'analytics:read' },

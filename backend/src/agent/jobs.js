@@ -19,6 +19,8 @@ async function scheduleAiReply({ tenantId, conversationId, messageId }, db) {
 }
 
 async function aiReplyJob({ conversation_id: conversationId, message_id: messageId }, job) {
+  // A flow is waiting for this customer's answer: the flow replies, not the AI.
+  if (await require('../flows/engine').isAnswering(conversationId)) return;
   for (let turn = 0; turn < 3; turn += 1) {
     const { rows: [{ t: turnStart }] } = await query('SELECT now() AS t');
     try {

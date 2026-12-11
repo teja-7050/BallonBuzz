@@ -6,6 +6,7 @@ const { badRequest } = require('../lib/errors');
 const bus = require('../realtime/bus');
 const { switchModeTx } = require('../conversations/handover.service');
 const { maybeKeywordHandover } = require('../whatsapp/inbound.service');
+const { shownPayload } = require('../whatsapp/payloads');
 const { cancelFollowupsOnReply } = require('./jobs');
 const { runTurn } = require('./runtime');
 const leads = require('./leads');
@@ -38,6 +39,11 @@ async function ensure(user, accountId = null) {
   });
 }
 
+/** What the test chat needs to draw a message we sent (incl. a flow's buttons / menu options, tappable there). */
+function sentShape(p) {
+  return { ...shownPayload(p), text: p.send.content?.text };
+}
+
 async function state(user) {
   const conversationId = await ensure(user);
   const [conv, messages, lead, quotes, runs] = await Promise.all([
@@ -61,7 +67,7 @@ async function state(user) {
   ]);
   return {
     conversation: conv.rows[0],
-    messages: messages.rows.map((m) => ({ ...m, payload: m.payload?.send ? { send_type: m.payload.send.type, text: m.payload.send.content?.text } : m.payload })),
+    messages: messages.rows.map((m) => ({ ...m, payload: m.payload?.send ? sentShape(m.payload) : m.payload })),
     lead: lead ? { ...lead, missing: leads.missingFields(lead) } : { missing: leads.QUALIFY_FIELDS },
     quotes: quotes.rows,
     runs: runs.rows,
@@ -97,10 +103,19 @@ async function customerSays(user, { text, location, image }) {
   });
   const handed = type === 'text' ? await maybeKeywordHandover(user.tenantId, conversationId, text) : false;
   const lost = type === 'text' && !handed ? await leads.maybeKeywordLost(user.tenantId, conversationId, text) : null;
+  const flows = require('../flows/engine');
   let result;
-  if (handed) result = { outcome: 'handover', messages: 0, keyword: true };
-  else if (lost?.kind === 'do_not_message') result = { outcome: 'lead_lost', messages: 0, keyword: lost.keyword };
+  let flow = { consumed: false };
+  if (handed) {
+    await flows.stopFor(conversationId, 'The customer asked for a person');
+    result = { outcome: 'handover', messages: 0, keyword: true };
+  } else if (lost?.kind === 'do_not_message') result = { outcome: 'lead_lost', messages: 0, keyword: lost.keyword };
   else {
+    const { rows: [cv] } = await query(`SELECT contact_id FROM conversations WHERE id = $1`, [conversationId]);
+    flow = await flows.handleInbound({ tenantId: user.tenantId, conversationId, contactId: cv.contact_id, type, text: body, payload });
+  }
+  if (!result && flow.consumed && !flow.aiNow) result = { outcome: 'flow', messages: 0 };
+  if (!result) {
     try {
       result = await runTurn({ tenantId: user.tenantId, conversationId, triggerMessageId: messageId, sandbox: true });
     } catch (err) {
