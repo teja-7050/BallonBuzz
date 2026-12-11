@@ -3,6 +3,7 @@ const { query, withTx } = require('../db/pool');
 const { notFound, badRequest } = require('../lib/errors');
 const { enqueue } = require('../queue/jobs');
 const { enqueueMessage } = require('../whatsapp/outbound.service');
+const { shownPayload } = require('../whatsapp/payloads');
 const audit = require('../services/audit.service');
 const bus = require('../realtime/bus');
 const { switchMode } = require('./handover.service');
@@ -118,8 +119,8 @@ async function messages(tenantId, conversationId, { before, limit = 50 } = {}) {
        LEFT JOIN messages r ON r.id = m.reply_to_message_id
       WHERE m.conversation_id = $1 AND m.tenant_id = $2 ${cond}
       ORDER BY m.created_at DESC LIMIT $${params.length}`, params);
-  // the send payload is internal; expose only what the UI renders
-  return rows.reverse().map((m) => ({ ...m, payload: m.payload?.send ? { send_type: m.payload.send.type } : m.payload }));
+  // the send payload is internal; expose only what the UI renders (type, button labels, flow)
+  return rows.reverse().map((m) => ({ ...m, payload: shownPayload(m.payload) }));
 }
 
 /** Agent reply. Replying while the bot is active takes the chat over (bot goes quiet). */

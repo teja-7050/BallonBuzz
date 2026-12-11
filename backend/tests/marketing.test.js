@@ -562,6 +562,8 @@ describe('birthdays, drip campaigns and "Not interested"', () => {
     // the inbox shows the template's buttons; Meta gets only name, language and components
     const sentMsg = await one(`SELECT m.payload FROM followups f JOIN messages m ON m.id = f.message_id WHERE f.kind = 'birthday_drip' AND f.contact_id = $1`, [c.contact_id]);
     expect(sentMsg.payload.send.content.buttons).toEqual(['Not interested']);
+    const inInbox = (await owner.get(`/api/conversations/${c.conversation_id}/messages`)).body.messages.find((m) => m.message_type === 'template');
+    expect(inInbox.payload).toEqual({ send_type: 'template', options: ['Not interested'] });
     const toMeta = graph.requests.find((q) => q.body?.template?.name === 'bb_bday_reminder_1');
     expect(Object.keys(toMeta.body.template).sort()).toEqual(['components', 'language', 'name']);
 

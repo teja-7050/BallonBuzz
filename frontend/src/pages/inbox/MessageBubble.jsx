@@ -67,13 +67,19 @@ function Content({ m }) {
   if ((m.message_type === 'interactive' || m.message_type === 'button') && m.direction === 'inbound') {
     return <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/5 px-2.5 py-0.5 font-bold text-primary">↩ {m.body}</span>;
   }
-  if (m.message_type === 'template' && m.payload?.send?.content?.buttons?.length) {
+  // What we sent with reply buttons / a list menu (a flow, the bot) or a template's quick replies.
+  const opts = m.direction === 'outbound' ? m.payload?.options : null;
+  if (opts?.length) {
+    const list = m.payload.send_type === 'list';
     return (
       <div>
         <p className="whitespace-pre-wrap break-words">{m.body}</p>
         <div className="mt-1.5 flex flex-col gap-1 border-t border-current/15 pt-1.5">
-          {m.payload.send.content.buttons.map((b) => (
-            <span key={b} className="rounded-md bg-background/70 px-2 py-1 text-center text-xs font-bold text-sky-700 dark:text-sky-300">↩ {b}</span>
+          {list && <span className="text-center text-xs font-bold opacity-80">☰ {m.payload.list_button}</span>}
+          {opts.map((o) => (
+            <span key={o} className="rounded-md bg-background/70 px-2 py-1 text-center text-xs font-bold text-sky-700 dark:text-sky-300">
+              {!list && <span aria-hidden="true">↩ </span>}{o}
+            </span>
           ))}
         </div>
       </div>
@@ -97,7 +103,7 @@ export default function MessageBubble({ m }) {
     );
   }
   const inbound = m.direction === 'inbound';
-  const who = inbound ? null : m.sender_type === 'bot' ? 'Bot' : m.sender_type === 'system' ? 'Auto' : m.sender_name || (m.payload?.via === 'whatsapp_app' ? 'Phone app' : 'Team');
+  const who = inbound ? null : m.payload?.flow ? 'Flow' : m.sender_type === 'bot' ? 'Bot' : m.sender_type === 'system' ? 'Auto' : m.sender_name || (m.payload?.via === 'whatsapp_app' ? 'Phone app' : 'Team');
   return (
     <div className={cn('flex', inbound ? 'justify-start' : 'justify-end')}>
       <div className={cn('max-w-[78%] rounded-2xl px-3 py-2 text-sm shadow-sm',

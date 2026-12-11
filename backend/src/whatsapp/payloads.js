@@ -45,10 +45,14 @@ function buildPayload(to, type, content = {}, replyToWamid) {
       need(buttons.length >= 1 && buttons.length <= LIMITS.buttons, 'buttons', 'Use 1 to 3 buttons');
       need(buttons.every((b) => b.title && b.title.length <= LIMITS.buttonTitle), 'buttons', `Button titles max ${LIMITS.buttonTitle} characters`);
       need(content.text && content.text.length <= LIMITS.interactiveBody, 'text', 'Body text is required (max 1024)');
+      need(!content.header || content.header.length <= 60, 'header', 'Heading max 60 characters');
+      need(!content.footer || content.footer.length <= 60, 'footer', 'Footer max 60 characters');
       return {
         ...base, type: 'interactive',
         interactive: {
           type: 'button', body: { text: content.text },
+          ...(content.header ? { header: { type: 'text', text: content.header } } : {}),
+          ...(content.footer ? { footer: { text: content.footer } } : {}),
           action: { buttons: buttons.map((b, i) => ({ type: 'reply', reply: { id: String(b.id || `btn_${i + 1}`), title: b.title } })) },
         },
       };
@@ -84,4 +88,22 @@ function storedShape(type, content) {
   }
 }
 
-module.exports = { buildPayload, storedShape, LIMITS };
+/**
+ * What the inbox / test chat show of a sent message's stored payload ({ send, flow? }): the type,
+ * the reply-button or list-row labels, and whether a flow sent it. What goes to Meta stays internal.
+ */
+function shownPayload(p) {
+  if (!p?.send) return p;
+  const { type, content = {} } = p.send;
+  const options = type === 'buttons' ? (content.buttons || []).map((b) => b.title)
+    : type === 'list' ? (content.sections || []).flatMap((s) => (s.rows || []).map((r) => r.title))
+      : type === 'template' ? (content.buttons || []) : [];
+  return {
+    send_type: type,
+    ...(options.length ? { options } : {}),
+    ...(type === 'list' ? { list_button: content.button } : {}),
+    ...(p.flow ? { flow: true } : {}),
+  };
+}
+
+module.exports = { buildPayload, storedShape, shownPayload, LIMITS };
